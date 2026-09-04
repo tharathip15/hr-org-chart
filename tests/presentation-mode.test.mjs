@@ -1,10 +1,38 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import vm from "node:vm";
 
 const htmlSource = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const appSource = readFileSync(new URL("../app.js", import.meta.url), "utf8");
 const styleSource = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+
+await import("../presentation-controller.js");
+
+function extractAppFunction(name) {
+    const marker = `function ${name}(`;
+    const functionStart = appSource.indexOf(marker);
+    assert.notEqual(functionStart, -1, `${name} must exist`);
+    const parametersStart = appSource.indexOf("(", functionStart);
+    let parametersDepth = 0;
+    let bodyStart = -1;
+    for (let index = parametersStart; index < appSource.length; index += 1) {
+        if (appSource[index] === "(") parametersDepth += 1;
+        if (appSource[index] === ")") parametersDepth -= 1;
+        if (parametersDepth === 0) {
+            bodyStart = appSource.indexOf("{", index + 1);
+            break;
+        }
+    }
+    assert.notEqual(bodyStart, -1, `${name} body must exist`);
+    let depth = 0;
+    for (let index = bodyStart; index < appSource.length; index += 1) {
+        if (appSource[index] === "{") depth += 1;
+        if (appSource[index] === "}") depth -= 1;
+        if (depth === 0) return appSource.slice(functionStart, index + 1);
+    }
+    throw new Error(`${name} must close`);
+}
 
 test("workspace exposes clear sidebar and presentation controls", () => {
     assert.match(htmlSource, /id="btn-toggle-sidebar"[^>]*aria-controls="app-sidebar"[^>]*aria-expanded="true"/);
@@ -40,9 +68,134 @@ test("slide navigation uses the shared controller and fits every target", () => 
     assert.match(appSource, /PresentationController\.buildSlides/);
     assert.match(appSource, /function goToPresentationSlide\(index\)/);
     assert.match(appSource, /setSelectedDepartment\(slide\.scopeId\)/);
-    assert.match(appSource, /requestAnimationFrame\(\(\) => requestAnimationFrame\(fitToScreen\)\)/);
     assert.match(appSource, /presentation-previous/);
     assert.match(appSource, /presentation-next/);
+});
+
+test("presentation exit restores its snapshot after pending presentation Fit frames", () => {
+    const frames = [];
+    const zoomCalls = [];
+    const context = vm.createContext({
+        isPresentationMode: false,
+        presentationSession: null,
+        presentationHideTimer: null,
+        presentationPan: null,
+        presentationFitToken: 0,
+        selectedDept: "C",
+        chartMode: "current",
+        currentScale: 0.75,
+        panX: 12,
+        panY: -8,
+        PresentationController: globalThis.PresentationController,
+        getPresentationSlides: () => [
+            { scopeId: "All", label: "OVERALL" },
+            { scopeId: "C", label: "C" }
+        ],
+        capturePresentationSnapshot: () => ({
+            selectedDept: "C", chartMode: "current", currentScale: 0.75, panX: 12, panY: -8
+        }),
+        clearConnectionRouteEditing: () => {},
+        updatePresentationControl: () => {},
+        updatePresentationHud: () => {},
+        drawConnections: () => {},
+        setSelectedDepartment: dept => { context.selectedDept = dept; },
+        renderAll: () => {},
+        setCanvasZoom: (scale, panX, panY) => zoomCalls.push([scale, panX, panY]),
+        fitToScreen: () => zoomCalls.push([0.5, 99, 99]),
+        requestAnimationFrame: callback => frames.push(callback),
+        setTimeout: () => 1,
+        clearTimeout: () => {},
+        window: { clearTimeout: () => {} },
+        document: {
+            fullscreenElement: null,
+            documentElement: { requestFullscreen: () => Promise.resolve() },
+            getElementById: () => null
+        }
+    });
+
+    vm.runInContext(`${extractAppFunction("schedulePresentationFit")}\n${extractAppFunction("restorePresentationSnapshot")}\n${extractAppFunction("setPresentationMode")}
+        setPresentationMode(true, { syncFullscreen: false });
+        setPresentationMode(false, { syncFullscreen: false });`, context);
+
+    frames.shift()();
+    frames.shift()();
+    frames.shift()();
+
+    assert.deepEqual(zoomCalls, [[0.75, 12, -8]]);
+});
+
+test("slide navigation rebases a previous request after a preceding slide is removed", () => {
+    const selectedScopes = [];
+    const canvas = { classList: { add: () => {}, remove: () => {} } };
+    const context = vm.createContext({
+        presentationSession: {
+            slides: [
+                { scopeId: "All", label: "OVERALL" },
+                { scopeId: "__operation__", label: "OPERATION" },
+                { scopeId: "A", label: "A" },
+                { scopeId: "B", label: "B" },
+                { scopeId: "C", label: "C" }
+            ],
+            index: 4
+        },
+        presentationFitToken: 0,
+        isPresentationMode: true,
+        PresentationController: globalThis.PresentationController,
+        getPresentationSlides: () => [
+            { scopeId: "All", label: "OVERALL" },
+            { scopeId: "__operation__", label: "OPERATION" },
+            { scopeId: "B", label: "B" },
+            { scopeId: "C", label: "C" }
+        ],
+        setSelectedDepartment: scopeId => selectedScopes.push(scopeId),
+        renderAll: () => {},
+        updatePresentationHud: () => {},
+        fitToScreen: () => {},
+        requestAnimationFrame: callback => callback(),
+        window: { setTimeout: callback => callback() },
+        document: { getElementById: () => canvas }
+    });
+
+    vm.runInContext(`${extractAppFunction("schedulePresentationFit")}\n${extractAppFunction("goToPresentationSlide")}\ngoToPresentationSlide(3);`, context);
+
+    assert.deepEqual(selectedScopes, ["B"]);
+});
+
+test("slide navigation uses the nearest rebuilt index when its active scope disappeared", () => {
+    const selectedScopes = [];
+    const canvas = { classList: { add: () => {}, remove: () => {} } };
+    const context = vm.createContext({
+        presentationSession: {
+            slides: [
+                { scopeId: "All", label: "OVERALL" },
+                { scopeId: "__operation__", label: "OPERATION" },
+                { scopeId: "A", label: "A" },
+                { scopeId: "B", label: "B" },
+                { scopeId: "C", label: "C" }
+            ],
+            index: 4
+        },
+        presentationFitToken: 0,
+        isPresentationMode: true,
+        PresentationController: globalThis.PresentationController,
+        getPresentationSlides: () => [
+            { scopeId: "All", label: "OVERALL" },
+            { scopeId: "__operation__", label: "OPERATION" },
+            { scopeId: "A", label: "A" },
+            { scopeId: "B", label: "B" }
+        ],
+        setSelectedDepartment: scopeId => selectedScopes.push(scopeId),
+        renderAll: () => {},
+        updatePresentationHud: () => {},
+        fitToScreen: () => {},
+        requestAnimationFrame: callback => callback(),
+        window: { setTimeout: callback => callback() },
+        document: { getElementById: () => canvas }
+    });
+
+    vm.runInContext(`${extractAppFunction("schedulePresentationFit")}\n${extractAppFunction("goToPresentationSlide")}\ngoToPresentationSlide(3);`, context);
+
+    assert.deepEqual(selectedScopes, ["A"]);
 });
 
 test("presentation surface exposes a shield and accessible auto-hide HUD", () => {

@@ -529,6 +529,7 @@ let isPresentationMode = false;
 let presentationSession = null;
 let presentationHideTimer = null;
 let presentationPan = null;
+let presentationFitToken = 0;
 let isLayoutLocked = false;
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "hr_org_sidebar_collapsed";
@@ -672,6 +673,14 @@ function restorePresentationSnapshot(snapshot) {
     });
 }
 
+function schedulePresentationFit() {
+    const fitToken = ++presentationFitToken;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!isPresentationMode || fitToken !== presentationFitToken) return;
+        fitToScreen();
+    }));
+}
+
 function updatePresentationControl() {
     const button = document.getElementById("btn-presentation");
     document.body.classList.toggle("presentation-mode", isPresentationMode);
@@ -704,10 +713,16 @@ function updatePresentationHud() {
 function goToPresentationSlide(index) {
     if (!presentationSession) return false;
     const slides = getPresentationSlides();
-    const currentScope = presentationSession.slides[presentationSession.index]?.scopeId;
+    const previousIndex = presentationSession.index;
+    const currentScope = presentationSession.slides[previousIndex]?.scopeId;
     presentationSession.slides = slides;
     const fallbackIndex = PresentationController.findSlideIndex(slides, currentScope);
-    const targetIndex = Math.max(0, Math.min(slides.length - 1, Number.isInteger(index) ? index : fallbackIndex));
+    const scopeStillExists = slides.some(slide => slide.scopeId === currentScope);
+    const rebasedIndex = scopeStillExists
+        ? fallbackIndex
+        : Math.max(0, Math.min(slides.length - 1, previousIndex));
+    const requestedOffset = Number.isInteger(index) ? index - previousIndex : 0;
+    const targetIndex = Math.max(0, Math.min(slides.length - 1, rebasedIndex + requestedOffset));
     presentationSession.index = targetIndex;
     const slide = slides[targetIndex];
     setSelectedDepartment(slide.scopeId);
@@ -715,7 +730,7 @@ function goToPresentationSlide(index) {
     updatePresentationHud();
     const canvas = document.getElementById("chart-canvas");
     canvas?.classList.add("presentation-slide-changing");
-    requestAnimationFrame(() => requestAnimationFrame(fitToScreen));
+    schedulePresentationFit();
     window.setTimeout(() => canvas?.classList.remove("presentation-slide-changing"), 220);
     return true;
 }
@@ -754,7 +769,9 @@ function setPresentationMode(enabled, { syncFullscreen = true } = {}) {
             });
         }
 
-        if (typeof requestAnimationFrame === "function") {
+        if (typeof schedulePresentationFit === "function") {
+            schedulePresentationFit();
+        } else if (typeof requestAnimationFrame === "function") {
             requestAnimationFrame(() => requestAnimationFrame(fitToScreen));
         } else {
             setTimeout(fitToScreen, 220);
@@ -764,6 +781,7 @@ function setPresentationMode(enabled, { syncFullscreen = true } = {}) {
 
     if (!shouldEnable && wasPresentationMode) {
         const snapshot = presentationSession?.snapshot;
+        if (typeof presentationFitToken === "number") presentationFitToken += 1;
         presentationSession = null;
         presentationPan = null;
         window.clearTimeout(presentationHideTimer);
