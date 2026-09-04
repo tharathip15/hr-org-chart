@@ -21,22 +21,39 @@ test("sidebar can collapse, persist locally, and refit the chart", () => {
     assert.match(styleSource, /\.app-container\.sidebar-collapsed\s*\{[^}]*grid-template-columns:\s*0 minmax\(0, 1fr\)/s);
 });
 
-test("presentation mode removes edit chrome while keeping chart controls visible", () => {
+test("presentation mode activates the presentation state", () => {
     assert.match(appSource, /document\.body\.classList\.toggle\("presentation-mode", isPresentationMode\)/);
     assert.match(appSource, /requestFullscreen\(\)/);
     assert.match(appSource, /event\.key\.toLowerCase\(\) === "p"/);
     assert.match(appSource, /event\.key === "Escape" && isPresentationMode/);
     assert.match(styleSource, /body\.presentation-mode \.sidebar,[\s\S]*body\.presentation-mode \.annotation-toolbar/);
-    assert.match(styleSource, /body\.presentation-mode \.chart-controls\s*\{[^}]*position:\s*absolute/s);
-    assert.match(styleSource, /body\.presentation-mode \.presentation-status\s*\{[^}]*display:\s*inline-flex/s);
-    assert.doesNotMatch(styleSource, /body\.presentation-mode \.chart-controls[^}]*display:\s*none/s);
 });
 
-test("presentation controls can collapse without leaving presentation mode", () => {
-    assert.match(htmlSource, /id="btn-toggle-presentation-controls"[^>]*aria-controls="chart-controls"/);
-    assert.match(appSource, /let arePresentationControlsCollapsed = false;/);
-    assert.match(appSource, /presentation-controls-collapsed/);
-    assert.match(appSource, /arePresentationControlsCollapsed = !arePresentationControlsCollapsed/);
-    assert.match(styleSource, /body\.presentation-mode\.presentation-controls-collapsed \.chart-controls\s*\{[^}]*pointer-events:\s*none/s);
-    assert.match(styleSource, /body\.presentation-mode \.presentation-controls-toggle\s*\{[^}]*display:\s*inline-grid/s);
+test("presentation surface exposes a shield and accessible auto-hide HUD", () => {
+    for (const id of [
+        "presentation-interaction-shield",
+        "presentation-edge-sensor",
+        "presentation-slide-label",
+        "presentation-slide-count",
+        "presentation-hud",
+        "presentation-previous",
+        "presentation-next",
+        "presentation-zoom-out",
+        "presentation-zoom-percent",
+        "presentation-zoom-in",
+        "presentation-fit",
+        "presentation-exit"
+    ]) assert.match(htmlSource, new RegExp(`id="${id}"`));
+
+    assert.match(htmlSource, /class="presentation-hud"[^>]*aria-label="Presentation navigation"/);
+    assert.match(htmlSource, /id="presentation-slide-count"[^>]*aria-live="polite"/);
+    assert.match(htmlSource, /script src="presentation-controller\.js\?v=1"/);
+});
+
+test("presentation CSS isolates the chart and honors reduced motion", () => {
+    assert.match(styleSource, /body\.presentation-mode \.presentation-interaction-shield\s*\{[^}]*pointer-events:\s*auto/s);
+    assert.match(styleSource, /body\.presentation-mode \.presentation-hud\.is-visible/);
+    assert.match(styleSource, /body\.presentation-mode \.presentation-edge-sensor/);
+    assert.match(styleSource, /@media \(prefers-reduced-motion:\s*reduce\)/);
+    assert.match(styleSource, /body\.presentation-mode \.chart-controls\s*\{[^}]*display:\s*none/s);
 });

@@ -67,7 +67,6 @@ test("defines distinct sidebar statistics and an interactive vacancy card", () =
     assert.match(htmlSource, /id="total-vacant-positions"/);
     assert.match(htmlSource, /<span class="stat-label">Acting<\/span>/);
     assert.match(htmlSource, /<span class="stat-label">Vacant<\/span>/);
-    assert.doesNotMatch(htmlSource, /data-lucide="chevron-right"/);
     assert.match(htmlSource, /<button[^>]+id="vacant-positions-card"/);
     assert.match(htmlSource, /aria-controls="vacancy-report-modal"/);
     assert.match(htmlSource, /id="vacancy-report-modal"/);

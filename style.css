@@ -712,7 +712,12 @@ body {
     text-align: center;
 }
 
-/* Presentation mode keeps the hierarchy and timeframe visible while removing edit chrome. */
+/* Presentation mode removes edit chrome and keeps navigation at the viewport edge. */
+.presentation-interaction-shield,
+.presentation-slide-indicator,
+.presentation-edge-sensor,
+.presentation-hud { display: none; }
+
 body.presentation-mode .app-container {
     grid-template-columns: minmax(0, 1fr);
 }
@@ -724,91 +729,146 @@ body.presentation-mode .canvas-tip {
     display: none !important;
 }
 
+body.presentation-mode .chart-controls { display: none !important; }
+
 body.presentation-mode .chart-viewport {
     flex: 1 1 100%;
     height: 100vh;
+    cursor: grab;
 }
 
-body.presentation-mode .chart-controls {
+body.presentation-mode .chart-canvas {
+    transition: opacity 200ms ease, translate 200ms ease;
+}
+
+body.presentation-mode .chart-canvas.presentation-slide-changing {
+    opacity: .18;
+    translate: 0 6px;
+}
+
+body.presentation-mode .presentation-interaction-shield {
+    display: block;
     position: absolute;
-    top: 16px;
-    left: 50%;
-    width: min(1080px, calc(100vw - 32px));
-    padding: 10px 14px;
-    border: 1px solid rgba(148, 163, 184, 0.38);
-    border-radius: 18px;
-    background: rgba(255, 255, 255, 0.94);
-    box-shadow: 0 18px 50px rgba(15, 23, 42, 0.16);
-    backdrop-filter: blur(18px);
-    transform: translateX(-50%);
+    inset: 0;
+    z-index: 280;
+    pointer-events: auto;
+    cursor: grab;
+    touch-action: none;
+}
+
+body.presentation-mode.presentation-panning .presentation-interaction-shield { cursor: grabbing; }
+
+body.presentation-mode .presentation-slide-indicator {
+    display: flex;
+    position: absolute;
+    top: 18px;
+    left: 20px;
     z-index: 300;
-    transition: transform 180ms ease, opacity 180ms ease;
-}
-
-.presentation-controls-toggle {
-    display: none;
-}
-
-body.presentation-mode .presentation-controls-toggle {
-    display: inline-grid;
-    place-items: center;
-    position: absolute;
-    top: 24px;
-    right: 24px;
-    width: 34px;
-    height: 34px;
-    padding: 0;
-    border: 1px solid rgba(148, 163, 184, 0.42);
-    border-radius: 8px;
+    gap: 10px;
+    align-items: center;
+    padding: 8px 11px;
+    border: 1px solid rgba(148, 163, 184, .24);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, .72);
     color: #334155;
-    background: rgba(255, 255, 255, 0.9);
-    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
-    cursor: pointer;
-    z-index: 310;
-}
-
-body.presentation-mode .presentation-controls-toggle:hover {
-    color: var(--accent-primary);
-    border-color: rgba(79, 70, 229, 0.42);
-    background: #ffffff;
-}
-
-body.presentation-mode .presentation-controls-toggle i {
-    width: 18px;
-    height: 18px;
-}
-
-body.presentation-mode.presentation-controls-collapsed .chart-controls {
-    transform: translate(-50%, calc(-100% - 24px));
-    opacity: 0;
+    backdrop-filter: blur(12px);
     pointer-events: none;
 }
 
-body.presentation-mode .chart-view-heading {
-    gap: 18px;
+body.presentation-mode .presentation-edge-sensor {
+    display: flex;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 72px;
+    z-index: 305;
+    align-items: flex-end;
+    justify-content: center;
+    pointer-events: auto;
 }
 
-body.presentation-mode .presentation-status {
-    display: inline-flex;
+body.presentation-mode .presentation-edge-sensor > span {
+    width: 72px;
+    height: 4px;
+    margin-bottom: 7px;
+    border-radius: 999px;
+    background: rgba(100, 116, 139, .5);
 }
 
-body.presentation-mode .btn-presentation {
-    border-color: #fecaca;
-    color: #b91c1c;
-    background: #fff1f2;
-    box-shadow: none;
+body.presentation-mode .presentation-hud {
+    display: flex;
+    position: absolute;
+    left: 50%;
+    bottom: 16px;
+    z-index: 320;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 10px;
+    border: 1px solid rgba(255, 255, 255, .18);
+    border-radius: 15px;
+    background: rgba(15, 23, 42, .9);
+    box-shadow: 0 18px 48px rgba(15, 23, 42, .28);
+    backdrop-filter: blur(16px);
+    transform: translate(-50%, calc(100% + 32px));
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 190ms ease, opacity 190ms ease;
 }
 
-body.presentation-mode .btn-presentation:hover {
-    color: #991b1b;
-    background: #ffe4e6;
-    box-shadow: none;
+body.presentation-mode .presentation-hud.is-visible {
+    transform: translate(-50%, 0);
+    opacity: 1;
+    pointer-events: auto;
 }
 
-body.presentation-mode .btn-presentation kbd {
-    border-color: rgba(185, 28, 28, 0.22);
-    color: #b91c1c;
-    background: rgba(254, 202, 202, 0.36);
+body.presentation-mode .presentation-hud button {
+    display: inline-grid;
+    width: 32px;
+    height: 32px;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 9px;
+    color: #e2e8f0;
+    background: transparent;
+    cursor: pointer;
+}
+
+body.presentation-mode .presentation-hud button:hover { background: rgba(148, 163, 184, .2); }
+
+body.presentation-mode .presentation-hud button:focus-visible {
+    outline: 2px solid #a5b4fc;
+    outline-offset: 2px;
+}
+
+body.presentation-mode .presentation-hud button:disabled {
+    opacity: .42;
+    cursor: default;
+}
+
+body.presentation-mode .presentation-hud button i {
+    width: 17px;
+    height: 17px;
+}
+
+body.presentation-mode .presentation-hud-divider {
+    width: 1px;
+    height: 20px;
+    background: rgba(148, 163, 184, .35);
+}
+
+body.presentation-mode .presentation-hud output {
+    width: 48px;
+    color: #f8fafc;
+    font-size: 12px;
+    font-weight: 700;
+    text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    body.presentation-mode .presentation-hud,
+    body.presentation-mode .chart-canvas { transition: none !important; }
 }
 
 /* Viewport & Interactive Canvas */
@@ -899,11 +959,6 @@ body.layout-locked .canvas-lock-banner {
 body.presentation-mode .canvas-lock-banner {
     top: 156px;
     right: 24px;
-}
-
-body.presentation-mode.presentation-controls-collapsed .canvas-lock-banner {
-    top: 20px;
-    right: 72px;
 }
 
 .chart-canvas {
@@ -3905,19 +3960,8 @@ body.role-viewer .node-card {
         flex: 1 1 auto;
     }
 
-    body.presentation-mode .chart-controls {
-        top: 8px;
-        width: calc(100vw - 16px);
-        border-radius: 14px;
-    }
-
-    body.presentation-mode .presentation-controls-toggle {
-        top: 16px;
-        right: 18px;
-    }
-
-    body.presentation-mode .view-info span {
-        display: none;
+    body.presentation-mode .presentation-hud {
+        max-width: calc(100vw - 24px);
     }
 
     body.layout-locked .canvas-tip {
@@ -3926,7 +3970,7 @@ body.role-viewer .node-card {
 
     .canvas-lock-banner,
     body.presentation-mode .canvas-lock-banner,
-    body.presentation-mode.presentation-controls-collapsed .canvas-lock-banner {
+    body.presentation-mode .canvas-lock-banner {
         top: auto;
         right: 12px;
         bottom: 12px;

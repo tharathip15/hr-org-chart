@@ -198,10 +198,6 @@
                     </div>
                 </div>
             </div>
-            <button type="button" class="presentation-controls-toggle" id="btn-toggle-presentation-controls" aria-controls="chart-controls" aria-expanded="true" aria-label="Hide presentation controls" title="Hide presentation controls">
-                <i data-lucide="chevron-up"></i>
-            </button>
-
             <!-- Chart Container (Viewport) -->
             <div class="chart-viewport" id="chart-viewport">
                 <!-- Annotation Drawing Toolbar -->
@@ -274,6 +270,29 @@
                         <!-- Rendered dynamically -->
                     </div>
                 </div>
+
+                <div class="presentation-interaction-shield" id="presentation-interaction-shield" aria-hidden="true"></div>
+
+                <div class="presentation-slide-indicator">
+                    <strong id="presentation-slide-label">OVERALL</strong>
+                    <span id="presentation-slide-count" role="status" aria-live="polite" aria-atomic="true">1 / 1</span>
+                </div>
+
+                <div class="presentation-edge-sensor" id="presentation-edge-sensor" aria-hidden="true">
+                    <span></span>
+                </div>
+
+                <nav class="presentation-hud" id="presentation-hud" aria-label="Presentation navigation">
+                    <button type="button" id="presentation-previous" aria-label="Previous slide"><i data-lucide="chevron-left"></i></button>
+                    <button type="button" id="presentation-next" aria-label="Next slide"><i data-lucide="chevron-right"></i></button>
+                    <span class="presentation-hud-divider" aria-hidden="true"></span>
+                    <button type="button" id="presentation-zoom-out" aria-label="Zoom out"><i data-lucide="minus"></i></button>
+                    <output id="presentation-zoom-percent" aria-label="Current zoom">100%</output>
+                    <button type="button" id="presentation-zoom-in" aria-label="Zoom in"><i data-lucide="plus"></i></button>
+                    <button type="button" id="presentation-fit" aria-label="Fit chart to screen"><i data-lucide="scan"></i></button>
+                    <span class="presentation-hud-divider" aria-hidden="true"></span>
+                    <button type="button" id="presentation-exit" aria-label="Exit presentation"><i data-lucide="x"></i></button>
+                </nav>
             </div>
         </main>
     </div>
@@ -727,6 +746,7 @@
     <script src="microsoft-sync-ui.js?v=1"></script>
     <script src="dialog-focus.js?v=1"></script>
     <script src="chart-view-scope.js?v=1"></script>
+    <script src="presentation-controller.js?v=1"></script>
     <script src="connection-routing.js?v=1"></script>
     <script src="operation-view.js?v=2"></script>
     <script src="app.js?v=3.22"></script>
