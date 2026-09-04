@@ -526,7 +526,9 @@ let panX = 0;
 let panY = 0;
 let isSidebarCollapsed = false;
 let isPresentationMode = false;
-let arePresentationControlsCollapsed = false;
+let presentationSession = null;
+let presentationHideTimer = null;
+let presentationPan = null;
 let isLayoutLocked = false;
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "hr_org_sidebar_collapsed";
@@ -650,18 +652,29 @@ function restoreWorkspaceDisplayState() {
     setSidebarCollapsed(shouldCollapseSidebar, { persist: false, refit: false });
 }
 
+function getPresentationSlides() {
+    const counts = EmployeeDirectory.getDepartmentCounts(getChartModePositions());
+    const departments = Object.keys(counts).sort((a, b) => a.localeCompare(b));
+    return PresentationController.buildSlides(departments, ChartViewScope.OPERATION_VIEW_ID);
+}
+
+function capturePresentationSnapshot() {
+    return { selectedDept, chartMode, currentScale, panX, panY };
+}
+
+function restorePresentationSnapshot(snapshot) {
+    if (!snapshot) return;
+    chartMode = snapshot.chartMode;
+    setSelectedDepartment(snapshot.selectedDept);
+    renderAll();
+    requestAnimationFrame(() => {
+        setCanvasZoom(snapshot.currentScale, snapshot.panX, snapshot.panY);
+    });
+}
+
 function updatePresentationControl() {
     const button = document.getElementById("btn-presentation");
-    const controlsToggle = document.getElementById("btn-toggle-presentation-controls");
     document.body.classList.toggle("presentation-mode", isPresentationMode);
-    document.body.classList.toggle("presentation-controls-collapsed", isPresentationMode && arePresentationControlsCollapsed);
-    if (controlsToggle) {
-        const isCollapsed = isPresentationMode && arePresentationControlsCollapsed;
-        controlsToggle.setAttribute("aria-expanded", String(!isCollapsed));
-        controlsToggle.setAttribute("aria-label", isCollapsed ? "Show presentation controls" : "Hide presentation controls");
-        controlsToggle.title = isCollapsed ? "Show presentation controls" : "Hide presentation controls";
-        controlsToggle.innerHTML = `<i data-lucide="${isCollapsed ? "chevron-down" : "chevron-up"}"></i>`;
-    }
     if (!button) return;
 
     button.setAttribute("aria-pressed", String(isPresentationMode));
@@ -672,27 +685,102 @@ function updatePresentationControl() {
     refreshDisplayModeIcons();
 }
 
+function updatePresentationHud() {
+    if (!presentationSession) return;
+    const { slides, index } = presentationSession;
+    const slide = slides[index];
+    const label = document.getElementById("presentation-slide-label");
+    const count = document.getElementById("presentation-slide-count");
+    const previous = document.getElementById("presentation-previous");
+    const next = document.getElementById("presentation-next");
+    const zoomPercent = document.getElementById("presentation-zoom-percent");
+    if (label) label.innerText = slide?.label || "OVERALL";
+    if (count) count.innerText = `${index + 1} / ${slides.length}`;
+    if (previous) previous.disabled = index <= 0;
+    if (next) next.disabled = index >= slides.length - 1;
+    if (zoomPercent) zoomPercent.innerText = `${Math.round(currentScale * 100)}%`;
+}
+
+function goToPresentationSlide(index) {
+    if (!presentationSession) return false;
+    const slides = getPresentationSlides();
+    const currentScope = presentationSession.slides[presentationSession.index]?.scopeId;
+    presentationSession.slides = slides;
+    const fallbackIndex = PresentationController.findSlideIndex(slides, currentScope);
+    const targetIndex = Math.max(0, Math.min(slides.length - 1, Number.isInteger(index) ? index : fallbackIndex));
+    presentationSession.index = targetIndex;
+    const slide = slides[targetIndex];
+    setSelectedDepartment(slide.scopeId);
+    renderAll();
+    updatePresentationHud();
+    const canvas = document.getElementById("chart-canvas");
+    canvas?.classList.add("presentation-slide-changing");
+    requestAnimationFrame(() => requestAnimationFrame(fitToScreen));
+    window.setTimeout(() => canvas?.classList.remove("presentation-slide-changing"), 220);
+    return true;
+}
+
 function setPresentationMode(enabled, { syncFullscreen = true } = {}) {
     const wasPresentationMode = isPresentationMode;
-    isPresentationMode = Boolean(enabled);
-    if (!isPresentationMode) arePresentationControlsCollapsed = false;
-    if (isPresentationMode && !wasPresentationMode) {
-        clearConnectionRouteEditing({ redraw: false });
-    }
-    updatePresentationControl();
-    drawConnections();
+    const shouldEnable = Boolean(enabled);
 
-    if (syncFullscreen) {
-        if (isPresentationMode && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+    if (shouldEnable && !wasPresentationMode) {
+        const slides = typeof getPresentationSlides === "function" ? getPresentationSlides() : [];
+        const snapshot = typeof capturePresentationSnapshot === "function" ? capturePresentationSnapshot() : null;
+        presentationSession = {
+            snapshot,
+            slides,
+            index: typeof PresentationController !== "undefined"
+                ? PresentationController.findSlideIndex(slides, selectedDept)
+                : 0
+        };
+        isPresentationMode = true;
+        clearConnectionRouteEditing({ redraw: false });
+        updatePresentationControl();
+        if (typeof updatePresentationHud === "function") updatePresentationHud();
+        const hud = document.getElementById?.("presentation-hud");
+        if (hud) {
+            if (typeof presentationHideTimer !== "undefined" && typeof clearTimeout === "function") {
+                clearTimeout(presentationHideTimer);
+            }
+            hud.classList.add("is-visible");
+            presentationHideTimer = setTimeout(() => hud.classList.remove("is-visible"), 1500);
+        }
+        drawConnections();
+
+        if (syncFullscreen && !document.fullscreenElement && document.documentElement.requestFullscreen) {
             document.documentElement.requestFullscreen().catch(() => {
                 // CSS presentation mode remains available when browser fullscreen is blocked.
             });
-        } else if (!isPresentationMode && document.fullscreenElement && document.exitFullscreen) {
-            document.exitFullscreen().catch(() => {});
         }
+
+        if (typeof requestAnimationFrame === "function") {
+            requestAnimationFrame(() => requestAnimationFrame(fitToScreen));
+        } else {
+            setTimeout(fitToScreen, 220);
+        }
+        return;
     }
 
-    setTimeout(fitToScreen, 220);
+    if (!shouldEnable && wasPresentationMode) {
+        const snapshot = presentationSession?.snapshot;
+        presentationSession = null;
+        presentationPan = null;
+        window.clearTimeout(presentationHideTimer);
+        document.getElementById("presentation-hud")?.classList.remove("is-visible");
+        isPresentationMode = false;
+        updatePresentationControl();
+        restorePresentationSnapshot(snapshot);
+
+        if (syncFullscreen && document.fullscreenElement && document.exitFullscreen) {
+            document.exitFullscreen().catch(() => {});
+        }
+        return;
+    }
+
+    isPresentationMode = shouldEnable;
+    updatePresentationControl();
+    drawConnections();
 }
 
 function isViewerMode() {
@@ -2469,15 +2557,6 @@ function setupEventListeners() {
         });
     }
 
-    const presentationControlsToggle = document.getElementById("btn-toggle-presentation-controls");
-    if (presentationControlsToggle) {
-        presentationControlsToggle.addEventListener("click", () => {
-            if (!isPresentationMode) return;
-            arePresentationControlsCollapsed = !arePresentationControlsCollapsed;
-            updatePresentationControl();
-        });
-    }
-
     document.addEventListener("fullscreenchange", () => {
         if (!document.fullscreenElement && isPresentationMode) {
             setPresentationMode(false, { syncFullscreen: false });
@@ -2981,6 +3060,8 @@ function updateCanvasTransform() {
     canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${currentScale})`;
     canvas.style.setProperty("--canvas-scale", currentScale);
     document.getElementById("zoom-percent").innerText = `${Math.round(currentScale * 100)}%`;
+    const presentationZoomPercent = document.getElementById("presentation-zoom-percent");
+    if (presentationZoomPercent) presentationZoomPercent.innerText = `${Math.round(currentScale * 100)}%`;
 }
 
 function setCanvasZoom(nextScale, nextPanX, nextPanY) {

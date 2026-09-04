@@ -29,6 +29,22 @@ test("presentation mode activates the presentation state", () => {
     assert.match(styleSource, /body\.presentation-mode \.sidebar,[\s\S]*body\.presentation-mode \.annotation-toolbar/);
 });
 
+test("presentation lifecycle captures and restores the complete workspace view", () => {
+    assert.match(appSource, /function capturePresentationSnapshot\(\)/);
+    assert.match(appSource, /selectedDept,\s*chartMode,\s*currentScale,\s*panX,\s*panY/s);
+    assert.match(appSource, /function restorePresentationSnapshot\(snapshot\)/);
+    assert.match(appSource, /setCanvasZoom\(snapshot\.currentScale, snapshot\.panX, snapshot\.panY\)/);
+});
+
+test("slide navigation uses the shared controller and fits every target", () => {
+    assert.match(appSource, /PresentationController\.buildSlides/);
+    assert.match(appSource, /function goToPresentationSlide\(index\)/);
+    assert.match(appSource, /setSelectedDepartment\(slide\.scopeId\)/);
+    assert.match(appSource, /requestAnimationFrame\(\(\) => requestAnimationFrame\(fitToScreen\)\)/);
+    assert.match(appSource, /presentation-previous/);
+    assert.match(appSource, /presentation-next/);
+});
+
 test("presentation surface exposes a shield and accessible auto-hide HUD", () => {
     for (const id of [
         "presentation-interaction-shield",
