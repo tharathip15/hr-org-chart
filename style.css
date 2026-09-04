@@ -785,7 +785,7 @@ body.presentation-mode .presentation-edge-sensor {
     z-index: 305;
     align-items: flex-end;
     justify-content: center;
-    pointer-events: auto;
+    pointer-events: none;
 }
 
 body.presentation-mode .presentation-edge-sensor > span {

@@ -225,8 +225,8 @@ test("the presentation shield owns pan and zoom without chart mutations", () => 
     assert.match(appSource, /presentationInteractionShield\.addEventListener\("click", suppressPresentationClick\)/);
     assert.match(appSource, /presentationInteractionShield\.addEventListener\("dblclick", suppressPresentationClick\)/);
     assert.match(appSource, /presentationInteractionShield\.addEventListener\("wheel"/);
-    assert.match(appSource, /presentationPan\s*=\s*\{[\s\S]*startPanX:\s*panX[\s\S]*startPanY:\s*panY/);
-    assert.doesNotMatch(appSource, /function movePresentationPan[\s\S]*savePositions\(/);
+    assert.match(appSource, /presentationPan\s*=\s*\{[\s\S]*lastClientX:\s*event\.clientX[\s\S]*lastClientY:\s*event\.clientY/);
+    assert.doesNotMatch(extractAppFunction("movePresentationPan"), /savePositions\(/);
 });
 
 test("pointer-anchored presentation zoom keeps the canvas point beneath the cursor", () => {
@@ -290,8 +290,134 @@ test("presentation pan captures the primary pointer and only changes the view tr
     assert.equal(context.presentationPan, null);
 });
 
+test("presentation pan continues from the zoom-adjusted transform", () => {
+    const zoomCalls = [];
+    const context = vm.createContext({
+        isPresentationMode: true,
+        presentationPan: null,
+        currentScale: 1.5,
+        panX: 40,
+        panY: -20,
+        document: { body: { classList: { add: () => {}, remove: () => {} } } },
+        setCanvasZoom: (scale, nextPanX, nextPanY) => {
+            context.currentScale = scale;
+            context.panX = nextPanX;
+            context.panY = nextPanY;
+            zoomCalls.push([scale, nextPanX, nextPanY]);
+        }
+    });
+    const shield = { setPointerCapture: () => {} };
+    const pointerEvent = (clientX, clientY) => ({
+        isPrimary: true,
+        button: 0,
+        pointerId: 7,
+        clientX,
+        clientY,
+        currentTarget: shield,
+        preventDefault: () => {}
+    });
+
+    context.pointerDown = pointerEvent(100, 120);
+    context.firstMove = pointerEvent(110, 130);
+    context.afterZoomMove = pointerEvent(115, 135);
+    vm.runInContext(`${extractAppFunction("startPresentationPan")}
+        ${extractAppFunction("movePresentationPan")}
+        startPresentationPan(pointerDown);
+        movePresentationPan(firstMove);
+        currentScale = 1.65;
+        panX = 44;
+        panY = -11;
+        movePresentationPan(afterZoomMove);`, context);
+
+    assert.deepEqual(zoomCalls, [[1.5, 50, -10], [1.65, 49, -6]]);
+});
+
+test("presentation pointercancel and lostpointercapture clear pan state without releasing capture", () => {
+    const runCancellation = type => {
+        const classes = new Set();
+        const capturedPointers = new Set();
+        const shield = {
+            setPointerCapture: pointerId => capturedPointers.add(pointerId),
+            releasePointerCapture: pointerId => capturedPointers.delete(pointerId)
+        };
+        const context = vm.createContext({
+            isPresentationMode: true,
+            presentationPan: null,
+            panX: 0,
+            panY: 0,
+            document: { body: { classList: { add: value => classes.add(value), remove: value => classes.delete(value) } } }
+        });
+        const pointerEvent = {
+            isPrimary: true,
+            button: 0,
+            pointerId: 7,
+            clientX: 100,
+            clientY: 120,
+            currentTarget: shield,
+            preventDefault: () => {}
+        };
+        context.pointerDown = pointerEvent;
+        context.cancellation = { ...pointerEvent, type };
+        vm.runInContext(`${extractAppFunction("startPresentationPan")}
+            ${extractAppFunction("cancelPresentationPan")}
+            startPresentationPan(pointerDown);
+            cancelPresentationPan(cancellation);`, context);
+
+        return { capturedPointers, classes, presentationPan: context.presentationPan };
+    };
+
+    for (const type of ["pointercancel", "lostpointercapture"]) {
+        const result = runCancellation(type);
+        assert.deepEqual([...result.capturedPointers], [7], `${type} must not release pointer capture`);
+        assert.equal(result.classes.has("presentation-panning"), false, `${type} must clear the panning class`);
+        assert.equal(result.presentationPan, null, `${type} must clear the pan state`);
+    }
+});
+
+test("presentation exit releases an active shield capture and clears pan state", () => {
+    const classes = new Set(["presentation-panning"]);
+    const releasedPointers = [];
+    const shield = {
+        hasPointerCapture: pointerId => pointerId === 7,
+        releasePointerCapture: pointerId => releasedPointers.push(pointerId)
+    };
+    const context = vm.createContext({
+        isPresentationMode: true,
+        presentationSession: {
+            snapshot: { selectedDept: "C", chartMode: "current", currentScale: 0.75, panX: 12, panY: -8 }
+        },
+        presentationHideTimer: null,
+        presentationPan: { pointerId: 7 },
+        presentationFitToken: 0,
+        chartMode: "current",
+        currentScale: 1,
+        panX: 0,
+        panY: 0,
+        setSelectedDepartment: () => {},
+        renderAll: () => {},
+        setCanvasZoom: () => {},
+        updatePresentationControl: () => {},
+        window: { clearTimeout: () => {} },
+        requestAnimationFrame: callback => callback(),
+        document: {
+            body: { classList: { remove: value => classes.delete(value) } },
+            fullscreenElement: null,
+            getElementById: id => id === "presentation-interaction-shield" ? shield : null
+        }
+    });
+
+    vm.runInContext(`${extractAppFunction("restorePresentationSnapshot")}
+        ${extractAppFunction("setPresentationMode")}
+        setPresentationMode(false, { syncFullscreen: false });`, context);
+
+    assert.deepEqual(releasedPointers, [7]);
+    assert.equal(classes.has("presentation-panning"), false);
+    assert.equal(context.presentationPan, null);
+});
+
 test("presentation CSS isolates the chart and honors reduced motion", () => {
     assert.match(styleSource, /body\.presentation-mode \.presentation-interaction-shield\s*\{[^}]*pointer-events:\s*auto/s);
+    assert.match(styleSource, /body\.presentation-mode \.presentation-edge-sensor\s*\{[^}]*pointer-events:\s*none/s);
     assert.match(styleSource, /body\.presentation-mode \.presentation-hud\.is-visible/);
     assert.match(styleSource, /body\.presentation-mode \.presentation-edge-sensor/);
     assert.match(styleSource, /@media \(prefers-reduced-motion:\s*reduce\)/);

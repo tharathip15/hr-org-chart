@@ -3109,10 +3109,8 @@ function startPresentationPan(event) {
     event.preventDefault();
     presentationPan = {
         pointerId: event.pointerId,
-        startClientX: event.clientX,
-        startClientY: event.clientY,
-        startPanX: panX,
-        startPanY: panY
+        lastClientX: event.clientX,
+        lastClientY: event.clientY
     };
     event.currentTarget.setPointerCapture(event.pointerId);
     document.body.classList.add("presentation-panning");
@@ -3135,6 +3133,16 @@ function cancelPresentationPan(event) {
 function suppressPresentationClick(event) {
     event.preventDefault();
     event.stopPropagation();
+}
+
+function movePresentationPan(event) {
+    if (!presentationPan || event.pointerId !== presentationPan.pointerId) return;
+    event.preventDefault();
+    const deltaX = event.clientX - presentationPan.lastClientX;
+    const deltaY = event.clientY - presentationPan.lastClientY;
+    presentationPan.lastClientX = event.clientX;
+    presentationPan.lastClientY = event.clientY;
+    setCanvasZoom(currentScale, panX + deltaX, panY + deltaY);
 }
 
 // Simple Zoom function
@@ -7706,14 +7714,4 @@ function setupAnnotationListeners() {
             saveAnnotations();
         }
     });
-}
-
-function movePresentationPan(event) {
-    if (!presentationPan || event.pointerId !== presentationPan.pointerId) return;
-    event.preventDefault();
-    setCanvasZoom(
-        currentScale,
-        presentationPan.startPanX + event.clientX - presentationPan.startClientX,
-        presentationPan.startPanY + event.clientY - presentationPan.startClientY
-    );
 }
