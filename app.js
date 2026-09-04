@@ -542,6 +542,7 @@ let dragDropCombineTargetId = null;
 
 // DOM Elements
 const viewport = document.getElementById("chart-viewport");
+const presentationInteractionShield = document.getElementById("presentation-interaction-shield");
 const canvas = document.getElementById("chart-canvas");
 const svgOverlay = document.getElementById("svg-overlay");
 const alignmentGuidesOverlay = document.getElementById("alignment-guides-overlay");
@@ -782,8 +783,14 @@ function setPresentationMode(enabled, { syncFullscreen = true } = {}) {
     if (!shouldEnable && wasPresentationMode) {
         const snapshot = presentationSession?.snapshot;
         if (typeof presentationFitToken === "number") presentationFitToken += 1;
+        const presentationPointerId = presentationPan?.pointerId;
+        const presentationShield = document.getElementById?.("presentation-interaction-shield");
         presentationSession = null;
         presentationPan = null;
+        document.body?.classList.remove("presentation-panning");
+        if (presentationPointerId !== undefined && presentationShield?.hasPointerCapture?.(presentationPointerId)) {
+            presentationShield.releasePointerCapture(presentationPointerId);
+        }
         window.clearTimeout(presentationHideTimer);
         document.getElementById("presentation-hud")?.classList.remove("is-visible");
         isPresentationMode = false;
@@ -2605,34 +2612,25 @@ function setupEventListeners() {
         btnExpandAll.addEventListener("click", expandAllCollapsedNodes);
     }
     
+    if (presentationInteractionShield) {
+        presentationInteractionShield.addEventListener("pointerdown", startPresentationPan);
+        presentationInteractionShield.addEventListener("pointermove", movePresentationPan);
+        presentationInteractionShield.addEventListener("pointerup", finishPresentationPan);
+        presentationInteractionShield.addEventListener("pointercancel", cancelPresentationPan);
+        presentationInteractionShield.addEventListener("lostpointercapture", cancelPresentationPan);
+        presentationInteractionShield.addEventListener("click", suppressPresentationClick);
+        presentationInteractionShield.addEventListener("dblclick", suppressPresentationClick);
+        presentationInteractionShield.addEventListener("wheel", event => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (isPresentationMode) zoomAtViewportPoint(event.clientX, event.clientY, event.deltaY);
+        }, { passive: false });
+    }
+
     // Mouse Wheel Zoom
     viewport.addEventListener("wheel", (e) => {
         e.preventDefault();
-        const zoomFactor = 1.1;
-        let nextScale;
-        if (e.deltaY < 0) {
-            nextScale = currentScale * zoomFactor;
-        } else {
-            nextScale = currentScale / zoomFactor;
-        }
-        
-        // Clamp scale
-        nextScale = Math.max(0.15, Math.min(3.0, nextScale));
-        
-        // Get mouse position relative to viewport
-        const rect = viewport.getBoundingClientRect();
-        const mouseX = e.clientX - rect.left;
-        const mouseY = e.clientY - rect.top;
-        
-        // Canvas coordinate under mouse before zoom
-        const canvasMouseX = (mouseX - panX) / currentScale;
-        const canvasMouseY = (mouseY - panY) / currentScale;
-        
-        // Shift pan coordinates to anchor the mouse position
-        const nextPanX = mouseX - canvasMouseX * nextScale;
-        const nextPanY = mouseY - canvasMouseY * nextScale;
-
-        setCanvasZoom(nextScale, nextPanX, nextPanY);
+        zoomAtViewportPoint(e.clientX, e.clientY, e.deltaY);
     }, { passive: false });
     
     // Drag/Pan Canvas
@@ -3088,6 +3086,55 @@ function setCanvasZoom(nextScale, nextPanX, nextPanY) {
     panY = nextPanY;
     updateCanvasTransform();
     requestConnectionDraw();
+}
+
+function zoomAtViewportPoint(clientX, clientY, deltaY) {
+    const zoomFactor = 1.1;
+    const unclampedScale = deltaY < 0 ? currentScale * zoomFactor : currentScale / zoomFactor;
+    const nextScale = Math.max(0.15, Math.min(3, unclampedScale));
+    const rect = viewport.getBoundingClientRect();
+    const pointX = clientX - rect.left;
+    const pointY = clientY - rect.top;
+    const canvasPointX = (pointX - panX) / currentScale;
+    const canvasPointY = (pointY - panY) / currentScale;
+    setCanvasZoom(
+        nextScale,
+        pointX - canvasPointX * nextScale,
+        pointY - canvasPointY * nextScale
+    );
+}
+
+function startPresentationPan(event) {
+    if (!isPresentationMode || !event.isPrimary || event.button !== 0 || presentationPan) return;
+    event.preventDefault();
+    presentationPan = {
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        startPanX: panX,
+        startPanY: panY
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    document.body.classList.add("presentation-panning");
+}
+
+function finishPresentationPan(event) {
+    if (!presentationPan || event.pointerId !== presentationPan.pointerId) return;
+    const shield = event.currentTarget;
+    if (shield.hasPointerCapture?.(event.pointerId)) shield.releasePointerCapture(event.pointerId);
+    presentationPan = null;
+    document.body.classList.remove("presentation-panning");
+}
+
+function cancelPresentationPan(event) {
+    if (!presentationPan || event.pointerId !== presentationPan.pointerId) return;
+    presentationPan = null;
+    document.body.classList.remove("presentation-panning");
+}
+
+function suppressPresentationClick(event) {
+    event.preventDefault();
+    event.stopPropagation();
 }
 
 // Simple Zoom function
@@ -7659,4 +7706,14 @@ function setupAnnotationListeners() {
             saveAnnotations();
         }
     });
+}
+
+function movePresentationPan(event) {
+    if (!presentationPan || event.pointerId !== presentationPan.pointerId) return;
+    event.preventDefault();
+    setCanvasZoom(
+        currentScale,
+        presentationPan.startPanX + event.clientX - presentationPan.startClientX,
+        presentationPan.startPanY + event.clientY - presentationPan.startClientY
+    );
 }

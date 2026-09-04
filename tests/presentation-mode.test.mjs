@@ -219,6 +219,77 @@ test("presentation surface exposes a shield and accessible auto-hide HUD", () =>
     assert.match(htmlSource, /script src="presentation-controller\.js\?v=1"/);
 });
 
+test("the presentation shield owns pan and zoom without chart mutations", () => {
+    assert.match(appSource, /function zoomAtViewportPoint\(clientX, clientY, deltaY\)/);
+    assert.match(appSource, /presentationInteractionShield\.addEventListener\("pointerdown", startPresentationPan\)/);
+    assert.match(appSource, /presentationInteractionShield\.addEventListener\("click", suppressPresentationClick\)/);
+    assert.match(appSource, /presentationInteractionShield\.addEventListener\("dblclick", suppressPresentationClick\)/);
+    assert.match(appSource, /presentationInteractionShield\.addEventListener\("wheel"/);
+    assert.match(appSource, /presentationPan\s*=\s*\{[\s\S]*startPanX:\s*panX[\s\S]*startPanY:\s*panY/);
+    assert.doesNotMatch(appSource, /function movePresentationPan[\s\S]*savePositions\(/);
+});
+
+test("pointer-anchored presentation zoom keeps the canvas point beneath the cursor", () => {
+    const zoomCalls = [];
+    const context = vm.createContext({
+        currentScale: 2,
+        panX: 10,
+        panY: 20,
+        viewport: { getBoundingClientRect: () => ({ left: 100, top: 200 }) },
+        setCanvasZoom: (...args) => zoomCalls.push(args)
+    });
+
+    vm.runInContext(`${extractAppFunction("zoomAtViewportPoint")}
+        zoomAtViewportPoint(150, 260, -1);`, context);
+
+    assert.deepEqual(zoomCalls, [[2.2, 6, 16]]);
+});
+
+test("presentation pan captures the primary pointer and only changes the view transform", () => {
+    const classes = new Set();
+    const zoomCalls = [];
+    const capturedPointers = new Set();
+    const shield = {
+        setPointerCapture: pointerId => capturedPointers.add(pointerId),
+        hasPointerCapture: pointerId => capturedPointers.has(pointerId),
+        releasePointerCapture: pointerId => capturedPointers.delete(pointerId)
+    };
+    const context = vm.createContext({
+        isPresentationMode: true,
+        presentationPan: null,
+        currentScale: 1.5,
+        panX: 40,
+        panY: -20,
+        setCanvasZoom: (...args) => zoomCalls.push(args),
+        document: { body: { classList: { add: value => classes.add(value), remove: value => classes.delete(value) } } }
+    });
+    const pointerEvent = (type, clientX, clientY) => ({
+        type,
+        isPrimary: true,
+        button: 0,
+        pointerId: 7,
+        clientX,
+        clientY,
+        currentTarget: shield,
+        preventDefault: () => {}
+    });
+
+    context.pointerDown = pointerEvent("pointerdown", 100, 120);
+    context.pointerMove = pointerEvent("pointermove", 135, 155);
+    context.pointerUp = pointerEvent("pointerup", 135, 155);
+    vm.runInContext(`${extractAppFunction("startPresentationPan")}
+        ${extractAppFunction("movePresentationPan")}
+        ${extractAppFunction("finishPresentationPan")}
+        startPresentationPan(pointerDown);
+        movePresentationPan(pointerMove);
+        finishPresentationPan(pointerUp);`, context);
+
+    assert.deepEqual(zoomCalls, [[1.5, 75, 15]]);
+    assert.equal(capturedPointers.size, 0);
+    assert.equal(classes.has("presentation-panning"), false);
+    assert.equal(context.presentationPan, null);
+});
+
 test("presentation CSS isolates the chart and honors reduced motion", () => {
     assert.match(styleSource, /body\.presentation-mode \.presentation-interaction-shield\s*\{[^}]*pointer-events:\s*auto/s);
     assert.match(styleSource, /body\.presentation-mode \.presentation-hud\.is-visible/);

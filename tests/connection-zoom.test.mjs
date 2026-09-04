@@ -48,7 +48,8 @@ test("every zoom path redraws screen-sized connection handles after applying sca
     { type: "redraw", scale: 0.5, panX: 30, panY: 40 },
   ]);
 
-  assert.match(extractFunction("setupEventListeners"), /setCanvasZoom\(nextScale, nextPanX, nextPanY\)/);
+  assert.match(extractFunction("setupEventListeners"), /zoomAtViewportPoint\(e\.clientX, e\.clientY, e\.deltaY\)/);
+  assert.match(extractFunction("zoomAtViewportPoint"), /setCanvasZoom\(/);
   assert.match(extractFunction("zoom"), /setCanvasZoom\(nextScale, nextPanX, nextPanY\)/);
   assert.match(extractFunction("fitToScreen"), /setCanvasZoom\(nextScale, nextPanX, nextPanY\)/);
   assert.equal((appSource.match(/\bcurrentScale\s*=/g) || []).length, 2);
