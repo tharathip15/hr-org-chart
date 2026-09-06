@@ -658,7 +658,7 @@ function restoreWorkspaceDisplayState() {
 
 function getPresentationSlides() {
     const counts = EmployeeDirectory.getDepartmentCounts(getChartModePositions());
-    const departments = Object.keys(counts).sort((a, b) => a.localeCompare(b));
+    const departments = Object.keys(counts).sort();
     return PresentationController.buildSlides(departments, ChartViewScope.OPERATION_VIEW_ID);
 }
 
@@ -840,14 +840,20 @@ function setPresentationMode(enabled, { syncFullscreen = true } = {}) {
     if (shouldEnable && !wasPresentationMode) {
         const slides = typeof getPresentationSlides === "function" ? getPresentationSlides() : [];
         const snapshot = typeof capturePresentationSnapshot === "function" ? capturePresentationSnapshot() : null;
+        const chartCanvas = document.getElementById("chart-canvas");
         presentationSession = {
             snapshot,
+            chartCanvas,
+            chartWasInert: chartCanvas?.inert,
+            opener: document.activeElement,
             slides,
             index: typeof PresentationController !== "undefined"
                 ? PresentationController.findSlideIndex(slides, selectedDept)
                 : 0
         };
         isPresentationMode = true;
+        // The pointer shield cannot prevent keyboard focus reaching chart controls.
+        if (chartCanvas) chartCanvas.inert = true;
         clearConnectionRouteEditing({ redraw: false });
         updatePresentationControl();
         if (typeof updatePresentationHud === "function") updatePresentationHud();
@@ -871,7 +877,7 @@ function setPresentationMode(enabled, { syncFullscreen = true } = {}) {
     }
 
     if (!shouldEnable && wasPresentationMode) {
-        const snapshot = presentationSession?.snapshot;
+        const { snapshot, chartCanvas, chartWasInert, opener } = presentationSession || {};
         if (typeof presentationFitToken === "number") presentationFitToken += 1;
         const presentationPointerId = presentationPan?.pointerId;
         const presentationShield = document.getElementById?.("presentation-interaction-shield");
@@ -884,8 +890,11 @@ function setPresentationMode(enabled, { syncFullscreen = true } = {}) {
         window.clearTimeout(presentationHideTimer);
         document.getElementById("presentation-hud")?.classList.remove("is-visible");
         isPresentationMode = false;
+        if (chartCanvas) chartCanvas.inert = chartWasInert;
         updatePresentationControl();
         restorePresentationSnapshot(snapshot);
+        const focusTarget = opener?.isConnected ? opener : document.getElementById("btn-presentation");
+        focusTarget?.focus?.({ preventScroll: true });
 
         if (syncFullscreen && document.fullscreenElement && document.exitFullscreen) {
             document.exitFullscreen().catch(() => {});
@@ -3264,8 +3273,11 @@ function zoom(factor) {
 }
 
 // Helper: get bounding box of all employee cards in canvas-local coordinates
-function getTreeContentBounds() {
-    const contentElements = document.querySelectorAll(".node-card, .overview-frame");
+function getTreeContentBounds({ includeAnnotations = false } = {}) {
+    const selector = includeAnnotations
+        ? ".node-card, .overview-frame, .annotation-card, .annotation-text-wrapper"
+        : ".node-card, .overview-frame";
+    const contentElements = document.querySelectorAll(selector);
     if (contentElements.length === 0) return { minX: 0, maxX: 0, minY: 0, maxY: 0, width: 0, height: 0 };
     
     let minX = Infinity;
@@ -3296,7 +3308,7 @@ function getTreeContentBounds() {
 function fitToScreen() {
     updateCanvasBounds();
     
-    const bounds = getTreeContentBounds();
+    const bounds = getTreeContentBounds({ includeAnnotations: isPresentationMode });
     if (bounds.width === 0 || bounds.height === 0) return;
     
     const viewportRect = viewport.getBoundingClientRect();
@@ -3305,7 +3317,9 @@ function fitToScreen() {
     const scaleX = (viewportRect.width - padding * 2) / bounds.width;
     const scaleY = (viewportRect.height - padding * 2) / bounds.height;
     
-    const nextScale = Math.max(0.3, Math.min(1.2, Math.min(scaleX, scaleY)));
+    // Presentations favor complete containment; normal editing retains its readable floor.
+    const minimumScale = isPresentationMode ? Number.EPSILON : 0.3;
+    const nextScale = Math.max(minimumScale, Math.min(1.2, Math.min(scaleX, scaleY)));
     
     // Center compact trees, but keep oversized trees anchored inside the chart viewport.
     const scaledContentWidth = bounds.width * nextScale;

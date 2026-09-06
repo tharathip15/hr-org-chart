@@ -957,8 +957,7 @@ body.layout-locked .canvas-lock-banner {
 }
 
 body.presentation-mode .canvas-lock-banner {
-    top: 156px;
-    right: 24px;
+    display: none !important;
 }
 
 .chart-canvas {
@@ -3968,9 +3967,7 @@ body.role-viewer .node-card {
         display: none;
     }
 
-    .canvas-lock-banner,
-    body.presentation-mode .canvas-lock-banner,
-    body.presentation-mode .canvas-lock-banner {
+    .canvas-lock-banner {
         top: auto;
         right: 12px;
         bottom: 12px;

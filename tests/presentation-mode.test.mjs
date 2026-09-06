@@ -647,3 +647,146 @@ test("presentation CSS isolates the chart and honors reduced motion", () => {
     assert.match(styleSource, /@media \(prefers-reduced-motion:\s*reduce\)/);
     assert.match(styleSource, /body\.presentation-mode \.chart-controls\s*\{[^}]*display:\s*none/s);
 });
+
+test("presentation Fit contains a wide chart below the ordinary readable zoom floor", () => {
+    const runFit = isPresentationMode => {
+        const calls = [];
+        const context = vm.createContext({
+            isPresentationMode,
+            updateCanvasBounds: () => {},
+            getTreeContentBounds: () => ({ minX: 0, minY: 0, width: 4740, height: 1000 }),
+            viewport: { getBoundingClientRect: () => ({ width: 1024, height: 768 }) },
+            setCanvasZoom: (...args) => calls.push(args)
+        });
+        vm.runInContext(`${extractAppFunction("fitToScreen")}\nfitToScreen();`, context);
+        return calls[0];
+    };
+
+    assert.deepEqual(runFit(true), [864 / 4740, 80, 80]);
+    assert.deepEqual(runFit(false), [0.3, 80, 80]);
+});
+
+test("canvas zoom applies presentation Fit without introducing a lower clamp", () => {
+    const transforms = [];
+    const context = vm.createContext({
+        isPresentationMode: true,
+        currentScale: 1,
+        panX: 0,
+        panY: 0,
+        updateCanvasTransform: () => transforms.push(context.currentScale),
+        requestConnectionDraw: () => {}
+    });
+
+    vm.runInContext(`${extractAppFunction("setCanvasZoom")}
+        setCanvasZoom(0.08, 10, 20);
+        globalThis.presentationScale = currentScale;
+        isPresentationMode = false;
+        setCanvasZoom(0.08, 10, 20);
+        globalThis.ordinaryScale = currentScale;`, context);
+
+    assert.equal(context.presentationScale, 0.08);
+    assert.equal(context.ordinaryScale, 0.08);
+    assert.deepEqual(transforms, [0.08, 0.08]);
+});
+
+test("presentation Fit includes enclosing frames and text beyond the employee cards", () => {
+    const elements = [
+        { selector: ".node-card", x: 200, y: 100, width: 240, height: 500 },
+        { selector: ".annotation-card", x: -100, y: -100, width: 800, height: 900 },
+        { selector: ".annotation-text-wrapper", x: 200, y: 850, width: 300, height: 150 },
+        { selector: ".annotation-card", x: 5000, y: 5000, width: 0, height: 0 }
+    ];
+    const context = vm.createContext({
+        isPresentationMode: true,
+        document: {
+            querySelectorAll: selectors => elements.filter(element => selectors.split(", ").includes(element.selector))
+        },
+        getCanvasLocalRect: element => element,
+        updateCanvasBounds: () => {},
+        viewport: { getBoundingClientRect: () => ({ width: 1440, height: 900 }) },
+        updateCanvasTransform: () => {},
+        requestConnectionDraw: () => {},
+        currentScale: 1, panX: 0, panY: 0
+    });
+    vm.runInContext(`${extractAppFunction("getTreeContentBounds")}
+        ${extractAppFunction("fitToScreen")}
+        ${extractAppFunction("setCanvasZoom")}
+        fitToScreen();`, context);
+    assert.equal(context.currentScale, 740 / 1100);
+    assert.ok(Math.abs(-100 * context.currentScale + context.panY - 80) < 1e-9);
+    assert.ok(Math.abs(1000 * context.currentScale + context.panY - 820) < 1e-9);
+
+    vm.runInContext("isPresentationMode = false; fitToScreen();", context);
+    assert.equal(context.currentScale, 1.2, "ordinary Fit continues to consider employee cards only");
+    assert.equal(context.panY, -40);
+});
+
+test("presentation slides retain the sidebar's default department ordering", () => {
+    const context = vm.createContext({
+        EmployeeDirectory: { getDepartmentCounts: () => ({ a: 1, B: 1 }) },
+        getChartModePositions: () => [],
+        ChartViewScope: { OPERATION_VIEW_ID: "__operation__" },
+        PresentationController: globalThis.PresentationController
+    });
+
+    vm.runInContext(`${extractAppFunction("getPresentationSlides")}
+        globalThis.slides = getPresentationSlides();`, context);
+
+    assert.deepEqual(
+        context.slides.map(slide => slide.scopeId),
+        ["All", "__operation__", "B", "a"]
+    );
+});
+
+test("presentation entry makes the chart inert and restores the opener on exit", () => {
+    let openerFocusCalls = 0;
+    const chart = { inert: false };
+    const opener = { isConnected: true, focus: () => { openerFocusCalls += 1; } };
+    const context = vm.createContext({
+        chart,
+        isPresentationMode: false,
+        presentationSession: null,
+        presentationHideTimer: null,
+        presentationPan: null,
+        presentationFitToken: 0,
+        selectedDept: "All",
+        PresentationController: globalThis.PresentationController,
+        getPresentationSlides: () => [{ scopeId: "All", label: "OVERALL" }],
+        capturePresentationSnapshot: () => ({}),
+        clearConnectionRouteEditing: () => {},
+        updatePresentationControl: () => {},
+        updatePresentationHud: () => {},
+        showPresentationHud: () => {},
+        drawConnections: () => {},
+        schedulePresentationFit: () => {},
+        restorePresentationSnapshot: () => {},
+        window: { clearTimeout: () => {} },
+        document: {
+            activeElement: opener,
+            body: { classList: { remove: () => {} } },
+            fullscreenElement: null,
+            getElementById: id => id === "chart-canvas" ? chart : null
+        }
+    });
+
+    vm.runInContext(`${extractAppFunction("setPresentationMode")}
+        setPresentationMode(true, { syncFullscreen: false });
+        globalThis.chartWasInert = chart.inert;
+        setPresentationMode(false, { syncFullscreen: false });`, context);
+
+    assert.equal(context.chartWasInert, true);
+    assert.equal(chart.inert, false);
+    assert.equal(openerFocusCalls, 1);
+
+    chart.inert = true;
+    vm.runInContext(`setPresentationMode(true, { syncFullscreen: false });
+        setPresentationMode(true, { syncFullscreen: false });
+        setPresentationMode(false, { syncFullscreen: false });`, context);
+    assert.equal(chart.inert, true, "exit preserves an already-inert chart");
+    assert.equal(openerFocusCalls, 2);
+});
+
+test("presentation CSS hides the locked-layout banner without mobile selector duplication", () => {
+    assert.ok(/body\.presentation-mode \.canvas-lock-banner\s*\{[^}]*display:\s*none\s*!important/s.test(styleSource), "hide the layout lock banner at every viewport width");
+    assert.equal((styleSource.match(/body\.presentation-mode \.canvas-lock-banner/g) || []).length, 1);
+});

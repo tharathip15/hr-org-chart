@@ -596,6 +596,7 @@ test("entering Presentation clears and redraws route editing synchronously", () 
       fullscreenElement: null,
       documentElement: { requestFullscreen: () => Promise.resolve() },
       exitFullscreen: () => Promise.resolve(),
+      getElementById: () => null,
     },
   });
 

@@ -82,6 +82,7 @@ test("photo avatars keep initials underneath an image that can remove itself on 
 test("fit to screen preserves a readable scale for oversized organization charts", () => {
   const calls = [];
   const context = vm.createContext({
+    isPresentationMode: false,
     calls,
     canvas: {},
     getTreeContentBounds: () => ({
