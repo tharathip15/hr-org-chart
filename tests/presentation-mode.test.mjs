@@ -122,6 +122,48 @@ test("presentation command executor applies navigation and view commands", () =>
     assert.deepEqual(Array.from(context.results), [true, true, true, true, true, false]);
 });
 
+test("Space activates a focused HUD button instead of advancing the slide", () => {
+    let prevented = 0;
+    let executed = 0;
+    let exited = 0;
+    const context = vm.createContext({
+        isPresentationMode: true,
+        HTMLElement: class HTMLElement {},
+        PresentationController: { getCommandForKey: () => "next" },
+        executePresentationCommand: () => {
+            executed += 1;
+            return true;
+        },
+        setPresentationMode: () => { exited += 1; }
+    });
+    context.hudButton = new context.HTMLElement();
+    context.hudButton.isContentEditable = false;
+    context.hudButton.tagName = "BUTTON";
+    context.hudButton.closest = selector => selector === "#presentation-hud button" ? context.hudButton : null;
+    context.canvas = new context.HTMLElement();
+    context.canvas.isContentEditable = false;
+    context.canvas.tagName = "DIV";
+    context.canvas.closest = () => null;
+    context.spaceOnButton = {
+        key: " ", target: context.hudButton, preventDefault: () => { prevented += 1; }
+    };
+    context.spaceOnCanvas = {
+        key: " ", target: context.canvas, preventDefault: () => { prevented += 1; }
+    };
+    context.escapeOnButton = {
+        key: "Escape", target: context.hudButton, preventDefault: () => { prevented += 1; }
+    };
+
+    vm.runInContext(`${extractAppFunction("handlePresentationKeydown")}
+        handlePresentationKeydown(spaceOnButton);
+        handlePresentationKeydown(spaceOnCanvas);
+        handlePresentationKeydown(escapeOnButton);`, context);
+
+    assert.equal(executed, 1);
+    assert.equal(exited, 1);
+    assert.equal(prevented, 2);
+});
+
 test("auto-hide HUD remains visible near the edge or during keyboard use", () => {
     assert.match(appSource, /const PRESENTATION_HUD_HIDE_DELAY_MS\s*=\s*1500/);
     assert.match(appSource, /function showPresentationHud/);

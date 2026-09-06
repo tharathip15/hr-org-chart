@@ -771,6 +771,36 @@ function executePresentationCommand(command) {
     return true;
 }
 
+function handlePresentationKeydown(event) {
+    const target = event.target;
+    const isEditing = target instanceof HTMLElement && (
+        target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)
+    );
+    if (isEditing) return;
+
+    if (event.key === "Escape" && isPresentationMode) {
+        event.preventDefault();
+        setPresentationMode(false);
+        return;
+    }
+
+    if (isPresentationMode) {
+        const isFocusedHudButton = event.key === " "
+            && target instanceof HTMLElement
+            && Boolean(target.closest("#presentation-hud button"));
+        if (isFocusedHudButton) return;
+
+        const command = PresentationController.getCommandForKey(event.key);
+        if (executePresentationCommand(command)) event.preventDefault();
+        return;
+    }
+
+    if (event.key.toLowerCase() === "p" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        setPresentationMode(!isPresentationMode);
+    }
+}
+
 function goToPresentationSlide(index) {
     if (!presentationSession) return false;
     const slides = getPresentationSlides();
@@ -2648,30 +2678,7 @@ function setupEventListeners() {
         }
     });
 
-    document.addEventListener("keydown", event => {
-        const target = event.target;
-        const isEditing = target instanceof HTMLElement && (
-            target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)
-        );
-        if (isEditing) return;
-
-        if (event.key === "Escape" && isPresentationMode) {
-            event.preventDefault();
-            setPresentationMode(false);
-            return;
-        }
-
-        if (isPresentationMode) {
-            const command = PresentationController.getCommandForKey(event.key);
-            if (executePresentationCommand(command)) event.preventDefault();
-            return;
-        }
-
-        if (event.key.toLowerCase() === "p" && !event.ctrlKey && !event.metaKey && !event.altKey) {
-            event.preventDefault();
-            setPresentationMode(!isPresentationMode);
-        }
-    });
+    document.addEventListener("keydown", handlePresentationKeydown);
 
     // Zoom in/out buttons
     document.getElementById("zoom-in").addEventListener("click", () => zoom(1.2));
