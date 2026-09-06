@@ -671,7 +671,12 @@ function restorePresentationSnapshot(snapshot) {
     chartMode = snapshot.chartMode;
     setSelectedDepartment(snapshot.selectedDept);
     renderAll();
+    // Publish restored values immediately so a rapid re-entry captures the original view.
+    currentScale = snapshot.currentScale;
+    panX = snapshot.panX;
+    panY = snapshot.panY;
     requestAnimationFrame(() => {
+        if (isPresentationMode) return;
         setCanvasZoom(snapshot.currentScale, snapshot.panX, snapshot.panY);
     });
 }
@@ -861,7 +866,11 @@ function setPresentationMode(enabled, { syncFullscreen = true } = {}) {
         drawConnections();
 
         if (syncFullscreen && !document.fullscreenElement && document.documentElement.requestFullscreen) {
-            document.documentElement.requestFullscreen().catch(() => {
+            document.documentElement.requestFullscreen().then(() => {
+                if (!isPresentationMode && document.fullscreenElement) {
+                    return document.exitFullscreen?.();
+                }
+            }).catch(() => {
                 // CSS presentation mode remains available when browser fullscreen is blocked.
             });
         }
@@ -3200,7 +3209,8 @@ function setCanvasZoom(nextScale, nextPanX, nextPanY) {
 function zoomAtViewportPoint(clientX, clientY, deltaY) {
     const zoomFactor = 1.1;
     const unclampedScale = deltaY < 0 ? currentScale * zoomFactor : currentScale / zoomFactor;
-    const nextScale = Math.max(0.15, Math.min(3, unclampedScale));
+    const minimumScale = typeof isPresentationMode !== "undefined" && isPresentationMode ? Number.EPSILON : 0.15;
+    const nextScale = Math.max(minimumScale, Math.min(3, unclampedScale));
     const rect = viewport.getBoundingClientRect();
     const pointX = clientX - rect.left;
     const pointY = clientY - rect.top;
@@ -3256,7 +3266,8 @@ function movePresentationPan(event) {
 
 // Simple Zoom function
 function zoom(factor) {
-    const nextScale = Math.max(0.15, Math.min(3.0, currentScale * factor));
+    const minimumScale = typeof isPresentationMode !== "undefined" && isPresentationMode ? Number.EPSILON : 0.15;
+    const nextScale = Math.max(minimumScale, Math.min(3.0, currentScale * factor));
     
     // Centering the zoom in the middle of the viewport
     const rect = viewport.getBoundingClientRect();

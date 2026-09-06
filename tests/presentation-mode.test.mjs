@@ -7,6 +7,29 @@ const htmlSource = readFileSync(new URL("../index.html", import.meta.url), "utf8
 const appSource = readFileSync(new URL("../app.js", import.meta.url), "utf8");
 const styleSource = readFileSync(new URL("../style.css", import.meta.url), "utf8");
 
+test("presentation zoom remains continuous below the ordinary zoom floor", () => {
+    for (const name of ["zoom", "zoomAtViewportPoint"]) {
+        const context = vm.createContext({isPresentationMode:true,currentScale:0.1,panX:0,panY:0,
+            viewport:{getBoundingClientRect:()=>({left:0,top:0,width:1000,height:800})},
+            setCanvasZoom(scale,x,y){context.currentScale=scale;context.panX=x;context.panY=y;}});
+        vm.runInContext(extractAppFunction(name), context);
+        vm.runInContext(name === "zoom" ? "zoom(0.8)" : "zoomAtViewportPoint(500,400,100)", context);
+        assert.ok(context.currentScale < 0.1);
+        assert.ok(context.currentScale > 0);
+    }
+});
+
+test("rapid re-entry captures restored values and ignores the previous restore frame", () => {
+    const frames=[];const applied=[];
+    const context=vm.createContext({isPresentationMode:false,currentScale:1,panX:90,panY:80,chartMode:"current",
+        setSelectedDepartment(){},renderAll(){},requestAnimationFrame:fn=>frames.push(fn),
+        setCanvasZoom:(...args)=>applied.push(args)});
+    vm.runInContext(extractAppFunction("restorePresentationSnapshot"),context);
+    context.restorePresentationSnapshot({selectedDept:"All",chartMode:"current",currentScale:0.7,panX:12,panY:18});
+    assert.equal(context.currentScale,0.7);assert.equal(context.panX,12);assert.equal(context.panY,18);
+    context.isPresentationMode=true;frames.forEach(fn=>fn());assert.deepEqual(applied,[]);
+});
+
 await import("../presentation-controller.js");
 
 function extractAppFunction(name) {

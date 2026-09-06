@@ -52,5 +52,7 @@ test("every zoom path redraws screen-sized connection handles after applying sca
   assert.match(extractFunction("zoomAtViewportPoint"), /setCanvasZoom\(/);
   assert.match(extractFunction("zoom"), /setCanvasZoom\(nextScale, nextPanX, nextPanY\)/);
   assert.match(extractFunction("fitToScreen"), /setCanvasZoom\(nextScale, nextPanX, nextPanY\)/);
-  assert.equal((appSource.match(/\bcurrentScale\s*=/g) || []).length, 2);
+  // Snapshot restoration publishes state synchronously, then redraws on its queued frame.
+  assert.match(extractFunction("restorePresentationSnapshot"), /setCanvasZoom\(snapshot\.currentScale, snapshot\.panX, snapshot\.panY\)/);
+  assert.equal((appSource.match(/\bcurrentScale\s*=/g) || []).length, 3);
 });
