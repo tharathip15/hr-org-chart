@@ -72,6 +72,137 @@ test("slide navigation uses the shared controller and fits every target", () => 
     assert.match(appSource, /presentation-next/);
 });
 
+test("PowerPoint-style keyboard commands drive the presentation controller", () => {
+    assert.match(appSource, /PresentationController\.getCommandForKey\(event\.key\)/);
+    assert.match(appSource, /function executePresentationCommand\(command\)/);
+    assert.match(appSource, /PresentationController\.getTargetIndex/);
+    assert.match(appSource, /case "fit":[\s\S]*fitToScreen\(\)/);
+    assert.match(appSource, /case "zoomIn":[\s\S]*zoom\(1\.2\)/);
+    assert.match(appSource, /case "zoomOut":[\s\S]*zoom\(0\.8\)/);
+});
+
+test("presentation command executor applies navigation and view commands", () => {
+    const navigatedTo = [];
+    const zoomFactors = [];
+    let fitCount = 0;
+    let hudUpdates = 0;
+    let hudShows = 0;
+    const context = vm.createContext({
+        presentationSession: {
+            slides: [
+                { scopeId: "All", label: "OVERALL" },
+                { scopeId: "HR", label: "HR" },
+                { scopeId: "Finance", label: "FINANCE" }
+            ],
+            index: 1
+        },
+        PresentationController: globalThis.PresentationController,
+        goToPresentationSlide: index => navigatedTo.push(index),
+        fitToScreen: () => { fitCount += 1; },
+        zoom: factor => zoomFactors.push(factor),
+        updatePresentationHud: () => { hudUpdates += 1; },
+        showPresentationHud: () => { hudShows += 1; }
+    });
+
+    vm.runInContext(`${extractAppFunction("executePresentationCommand")}
+        globalThis.results = [
+            executePresentationCommand("next"),
+            executePresentationCommand("home"),
+            executePresentationCommand("fit"),
+            executePresentationCommand("zoomIn"),
+            executePresentationCommand("zoomOut"),
+            executePresentationCommand("unsupported")
+        ];`, context);
+
+    assert.deepEqual(navigatedTo, [2, 0]);
+    assert.deepEqual(zoomFactors, [1.2, 0.8]);
+    assert.equal(fitCount, 1);
+    assert.equal(hudUpdates, 5);
+    assert.equal(hudShows, 5);
+    assert.deepEqual(Array.from(context.results), [true, true, true, true, true, false]);
+});
+
+test("auto-hide HUD remains visible near the edge or during keyboard use", () => {
+    assert.match(appSource, /const PRESENTATION_HUD_HIDE_DELAY_MS\s*=\s*1500/);
+    assert.match(appSource, /function showPresentationHud/);
+    assert.match(appSource, /function schedulePresentationHudHide/);
+    assert.match(appSource, /revealPresentationHudFromShieldPointer/);
+    assert.match(appSource, /presentation-hud/);
+    assert.match(appSource, /\.matches\(":focus-within"\)/);
+});
+
+test("HUD auto-hide waits 1500ms and does not hide while it contains focus", () => {
+    const classes = new Set();
+    const clearedTimers = [];
+    const scheduledTimers = [];
+    let containsFocus = false;
+    const hud = {
+        classList: {
+            add: value => classes.add(value),
+            remove: value => classes.delete(value)
+        },
+        matches: selector => selector === ":focus-within" && containsFocus
+    };
+    const context = vm.createContext({
+        isPresentationMode: true,
+        presentationHideTimer: null,
+        PRESENTATION_HUD_HIDE_DELAY_MS: 1500,
+        window: {
+            clearTimeout: timer => clearedTimers.push(timer),
+            setTimeout: (callback, delay) => {
+                const timer = { callback, delay };
+                scheduledTimers.push(timer);
+                return timer;
+            }
+        },
+        document: { getElementById: id => id === "presentation-hud" ? hud : null }
+    });
+
+    vm.runInContext(`${extractAppFunction("showPresentationHud")}
+        ${extractAppFunction("hidePresentationHud")}
+        ${extractAppFunction("schedulePresentationHudHide")}
+        showPresentationHud({ autoHide: false });
+        showPresentationHud();`, context);
+
+    assert.equal(classes.has("is-visible"), true);
+    assert.deepEqual(scheduledTimers.map(timer => timer.delay), [1500]);
+    containsFocus = true;
+    scheduledTimers[0].callback();
+    assert.equal(classes.has("is-visible"), true);
+    containsFocus = false;
+    context.hidePresentationHud();
+    assert.equal(classes.has("is-visible"), false);
+    context.schedulePresentationHudHide();
+    assert.equal(clearedTimers.length, 4);
+    assert.deepEqual(scheduledTimers.map(timer => timer.delay), [1500, 1500]);
+});
+
+test("the interaction shield reveals the HUD only in its bottom edge band", () => {
+    const hudCalls = [];
+    let hideSchedules = 0;
+    const context = vm.createContext({
+        isPresentationMode: true,
+        showPresentationHud: options => hudCalls.push(options),
+        schedulePresentationHudHide: () => { hideSchedules += 1; }
+    });
+    context.nearBottom = {
+        clientY: 930,
+        currentTarget: { getBoundingClientRect: () => ({ bottom: 1000 }) }
+    };
+    context.awayFromBottom = {
+        clientY: 900,
+        currentTarget: { getBoundingClientRect: () => ({ bottom: 1000 }) }
+    };
+
+    vm.runInContext(`${extractAppFunction("revealPresentationHudFromShieldPointer")}
+        revealPresentationHudFromShieldPointer(nearBottom);
+        revealPresentationHudFromShieldPointer(awayFromBottom);`, context);
+
+    assert.equal(hudCalls.length, 1);
+    assert.equal(hudCalls[0].autoHide, false);
+    assert.equal(hideSchedules, 1);
+});
+
 test("presentation exit restores its snapshot after pending presentation Fit frames", () => {
     const frames = [];
     const zoomCalls = [];
@@ -139,6 +270,7 @@ test("slide navigation rebases a previous request after a preceding slide is rem
             index: 4
         },
         presentationFitToken: 0,
+        presentationNavigationCommand: null,
         isPresentationMode: true,
         PresentationController: globalThis.PresentationController,
         getPresentationSlides: () => [
@@ -176,6 +308,7 @@ test("slide navigation uses the nearest rebuilt index when its active scope disa
             index: 4
         },
         presentationFitToken: 0,
+        presentationNavigationCommand: null,
         isPresentationMode: true,
         PresentationController: globalThis.PresentationController,
         getPresentationSlides: () => [
@@ -196,6 +329,55 @@ test("slide navigation uses the nearest rebuilt index when its active scope disa
     vm.runInContext(`${extractAppFunction("schedulePresentationFit")}\n${extractAppFunction("goToPresentationSlide")}\ngoToPresentationSlide(3);`, context);
 
     assert.deepEqual(selectedScopes, ["A"]);
+});
+
+test("Home and End resolve against rebuilt slides without refitting unchanged boundaries", () => {
+    const runNavigation = (command, requestedIndex) => {
+        const selectedScopes = [];
+        let renders = 0;
+        let fits = 0;
+        const context = vm.createContext({
+            presentationSession: {
+                slides: [
+                    { scopeId: "All", label: "OVERALL" },
+                    { scopeId: "__operation__", label: "OPERATION" },
+                    { scopeId: "C", label: "C" }
+                ],
+                index: 2
+            },
+            presentationNavigationCommand: command,
+            presentationFitToken: 0,
+            isPresentationMode: true,
+            PresentationController: globalThis.PresentationController,
+            getPresentationSlides: () => [
+                { scopeId: "All", label: "OVERALL" },
+                { scopeId: "__operation__", label: "OPERATION" },
+                { scopeId: "A", label: "A" },
+                { scopeId: "B", label: "B" },
+                { scopeId: "C", label: "C" }
+            ],
+            setSelectedDepartment: scopeId => selectedScopes.push(scopeId),
+            renderAll: () => { renders += 1; },
+            updatePresentationHud: () => {},
+            fitToScreen: () => { fits += 1; },
+            requestAnimationFrame: callback => callback(),
+            window: { setTimeout: callback => callback() },
+            document: { getElementById: () => ({ classList: { add: () => {}, remove: () => {} } }) }
+        });
+
+        vm.runInContext(`${extractAppFunction("schedulePresentationFit")}\n${extractAppFunction("goToPresentationSlide")}\ngoToPresentationSlide(${requestedIndex});`, context);
+        return { selectedScopes, renders, fits, index: context.presentationSession.index };
+    };
+
+    assert.deepEqual(runNavigation("home", 0).selectedScopes, ["All"]);
+    const end = runNavigation("end", 2);
+    assert.deepEqual(end.selectedScopes, []);
+    assert.equal(end.index, 4);
+
+    const boundary = runNavigation(null, 2);
+    assert.deepEqual(boundary.selectedScopes, []);
+    assert.equal(boundary.renders, 0);
+    assert.equal(boundary.fits, 0);
 });
 
 test("presentation surface exposes a shield and accessible auto-hide HUD", () => {

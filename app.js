@@ -530,9 +530,11 @@ let presentationSession = null;
 let presentationHideTimer = null;
 let presentationPan = null;
 let presentationFitToken = 0;
+let presentationNavigationCommand = null;
 let isLayoutLocked = false;
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "hr_org_sidebar_collapsed";
+const PRESENTATION_HUD_HIDE_DELAY_MS = 1500;
 
 // Dragging state
 let isDragging = false;
@@ -711,6 +713,64 @@ function updatePresentationHud() {
     if (zoomPercent) zoomPercent.innerText = `${Math.round(currentScale * 100)}%`;
 }
 
+function showPresentationHud({ autoHide = true } = {}) {
+    if (!isPresentationMode) return;
+    window.clearTimeout(presentationHideTimer);
+    document.getElementById("presentation-hud")?.classList.add("is-visible");
+    if (autoHide) schedulePresentationHudHide();
+}
+
+function hidePresentationHud() {
+    const hud = document.getElementById("presentation-hud");
+    if (!hud || hud.matches(":hover") || hud.matches(":focus-within")) return;
+    hud.classList.remove("is-visible");
+}
+
+function schedulePresentationHudHide() {
+    window.clearTimeout(presentationHideTimer);
+    presentationHideTimer = window.setTimeout(hidePresentationHud, PRESENTATION_HUD_HIDE_DELAY_MS);
+}
+
+function revealPresentationHudFromShieldPointer(event) {
+    if (!isPresentationMode) return;
+    const { bottom } = event.currentTarget.getBoundingClientRect();
+    if (event.clientY >= bottom - 72) {
+        showPresentationHud({ autoHide: false });
+    } else {
+        schedulePresentationHudHide();
+    }
+}
+
+function executePresentationCommand(command) {
+    if (!presentationSession || !command) return false;
+    if (["next", "previous", "home", "end"].includes(command)) {
+        const index = PresentationController.getTargetIndex(
+            presentationSession.slides,
+            presentationSession.index,
+            command
+        );
+        presentationNavigationCommand = command;
+        goToPresentationSlide(index);
+    } else {
+        switch (command) {
+            case "fit":
+                fitToScreen();
+                break;
+            case "zoomIn":
+                zoom(1.2);
+                break;
+            case "zoomOut":
+                zoom(0.8);
+                break;
+            default:
+                return false;
+        }
+    }
+    updatePresentationHud();
+    showPresentationHud();
+    return true;
+}
+
 function goToPresentationSlide(index) {
     if (!presentationSession) return false;
     const slides = getPresentationSlides();
@@ -723,9 +783,16 @@ function goToPresentationSlide(index) {
         ? fallbackIndex
         : Math.max(0, Math.min(slides.length - 1, previousIndex));
     const requestedOffset = Number.isInteger(index) ? index - previousIndex : 0;
-    const targetIndex = Math.max(0, Math.min(slides.length - 1, rebasedIndex + requestedOffset));
+    const targetIndex = ["home", "end"].includes(presentationNavigationCommand)
+        ? PresentationController.getTargetIndex(slides, rebasedIndex, presentationNavigationCommand)
+        : Math.max(0, Math.min(slides.length - 1, rebasedIndex + requestedOffset));
+    presentationNavigationCommand = null;
     presentationSession.index = targetIndex;
     const slide = slides[targetIndex];
+    if (targetIndex === rebasedIndex && slide?.scopeId === currentScope) {
+        updatePresentationHud();
+        return false;
+    }
     setSelectedDepartment(slide.scopeId);
     renderAll();
     updatePresentationHud();
@@ -754,14 +821,7 @@ function setPresentationMode(enabled, { syncFullscreen = true } = {}) {
         clearConnectionRouteEditing({ redraw: false });
         updatePresentationControl();
         if (typeof updatePresentationHud === "function") updatePresentationHud();
-        const hud = document.getElementById?.("presentation-hud");
-        if (hud) {
-            if (typeof presentationHideTimer !== "undefined" && typeof clearTimeout === "function") {
-                clearTimeout(presentationHideTimer);
-            }
-            hud.classList.add("is-visible");
-            presentationHideTimer = setTimeout(() => hud.classList.remove("is-visible"), 1500);
-        }
+        if (typeof showPresentationHud === "function") showPresentationHud();
         drawConnections();
 
         if (syncFullscreen && !document.fullscreenElement && document.documentElement.requestFullscreen) {
@@ -2595,11 +2655,21 @@ function setupEventListeners() {
         );
         if (isEditing) return;
 
+        if (event.key === "Escape" && isPresentationMode) {
+            event.preventDefault();
+            setPresentationMode(false);
+            return;
+        }
+
+        if (isPresentationMode) {
+            const command = PresentationController.getCommandForKey(event.key);
+            if (executePresentationCommand(command)) event.preventDefault();
+            return;
+        }
+
         if (event.key.toLowerCase() === "p" && !event.ctrlKey && !event.metaKey && !event.altKey) {
             event.preventDefault();
             setPresentationMode(!isPresentationMode);
-        } else if (event.key === "Escape" && isPresentationMode) {
-            setPresentationMode(false);
         }
     });
 
@@ -2614,7 +2684,10 @@ function setupEventListeners() {
     
     if (presentationInteractionShield) {
         presentationInteractionShield.addEventListener("pointerdown", startPresentationPan);
-        presentationInteractionShield.addEventListener("pointermove", movePresentationPan);
+        presentationInteractionShield.addEventListener("pointermove", event => {
+            revealPresentationHudFromShieldPointer(event);
+            movePresentationPan(event);
+        });
         presentationInteractionShield.addEventListener("pointerup", finishPresentationPan);
         presentationInteractionShield.addEventListener("pointercancel", cancelPresentationPan);
         presentationInteractionShield.addEventListener("lostpointercapture", cancelPresentationPan);
@@ -2626,6 +2699,26 @@ function setupEventListeners() {
             if (isPresentationMode) zoomAtViewportPoint(event.clientX, event.clientY, event.deltaY);
         }, { passive: false });
     }
+
+    const presentationHud = document.getElementById("presentation-hud");
+    if (presentationHud) {
+        presentationHud.addEventListener("pointerenter", () => showPresentationHud({ autoHide: false }));
+        presentationHud.addEventListener("pointerleave", schedulePresentationHudHide);
+        presentationHud.addEventListener("focusin", () => showPresentationHud({ autoHide: false }));
+        presentationHud.addEventListener("focusout", schedulePresentationHudHide);
+    }
+
+    const presentationCommands = [
+        ["presentation-previous", "previous"],
+        ["presentation-next", "next"],
+        ["presentation-zoom-out", "zoomOut"],
+        ["presentation-zoom-in", "zoomIn"],
+        ["presentation-fit", "fit"]
+    ];
+    presentationCommands.forEach(([id, command]) => {
+        document.getElementById(id)?.addEventListener("click", () => executePresentationCommand(command));
+    });
+    document.getElementById("presentation-exit")?.addEventListener("click", () => setPresentationMode(false));
 
     // Mouse Wheel Zoom
     viewport.addEventListener("wheel", (e) => {
