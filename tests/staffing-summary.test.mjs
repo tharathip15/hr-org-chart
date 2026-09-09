@@ -27,6 +27,22 @@ test("summarizes employees, positions, and sorted vacant positions", () => {
     ]);
 });
 
+test("counts only active positions in positionCount and ignores future and closed", () => {
+    const summary = directory.getStaffingSummary(
+        [{ id: 1, name: "Employee 1" }],
+        [
+            { id: 10, employeeId: 1, title: "Active Filled", department: "IT", status: "active" },
+            { id: 11, employeeId: null, title: "Active Vacant", department: "IT", status: "active" },
+            { id: 12, employeeId: null, title: "Future Plan", department: "IT", status: "future" },
+            { id: 13, employeeId: null, title: "Closed Position", department: "IT", status: "closed" }
+        ]
+    );
+
+    assert.equal(summary.positionCount, 2);
+    assert.equal(summary.vacantCount, 1);
+});
+
+
 test("returns zero counts and a stable empty list for missing collections", () => {
     assert.equal(typeof directory.getStaffingSummary, "function");
 

@@ -89,10 +89,12 @@
                 .map(employee => employee?.id)
                 .filter(employeeId => employeeId !== null && employeeId !== undefined)
         );
-        const vacantPositions = seats
+        const activePositions = seats.filter(position => {
+            const status = String(position?.status || "").trim().toLowerCase();
+            return status !== "future" && status !== "closed";
+        });
+        const vacantPositions = activePositions
             .filter(position => {
-                const status = String(position?.status || "").trim().toLowerCase();
-                if (status === "future" || status === "closed") return false;
                 if (position?.employeeId === null || position?.employeeId === undefined) return true;
                 return !resolvedEmployeeIds.has(position.employeeId);
             })
@@ -108,11 +110,11 @@
                     : a.title.localeCompare(b.title);
             });
 
-        const actingCount = seats.filter(isActingPosition).length;
+        const actingCount = activePositions.filter(isActingPosition).length;
 
         return {
             employeeCount: people.length,
-            positionCount: seats.length,
+            positionCount: activePositions.length,
             vacantCount: vacantPositions.length,
             actingCount,
             vacantPositions
