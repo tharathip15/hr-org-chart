@@ -37,6 +37,23 @@ test("OPERATION is a dedicated navigation and render-context branch", () => {
   assert.match(appSource, /renderOperationEmptyState\(renderContext\.operationStatus/);
 });
 
+test("scope counts deduplicate shared identities and exclude vacant or unresolved seats", () => {
+  const records = new Map([
+    [1, { id: 1, personId: "person-a" }],
+    [2, { id: 2, personId: "person-a" }],
+    [3, { id: 3 }]
+  ]);
+  const context = vm.createContext({ getAssignedEmployee: position => records.get(position.employeeId) || null });
+  vm.runInContext(extractFunction("renderScopeCounts"), context);
+  const html = context.renderScopeCounts([
+    { employeeId: 1 }, { employeeId: 1 }, { employeeId: 2 },
+    { employeeId: 3 }, { employeeId: null }, { employeeId: 999 }
+  ]);
+  assert.match(html, />P 6<\/span>/);
+  assert.match(html, />S 2<\/span>/);
+  assert.match(context.renderScopeCounts([]), />S 0<\/span>/);
+});
+
 test("every active connector route uses the chart-mode-aware OPERATION scope", () => {
   assert.equal(
     (appSource.match(/ConnectionRouting\.getScopeKey\(\s*selectedDept,\s*typeof chartMode === "string" \? chartMode : "current"\s*\)/g) || []).length,
@@ -79,6 +96,7 @@ test("sidebar orders Overall, OPERATION, then sorted departments and counts the 
       }
     },
     getChartModePositions: () => modePositions,
+    getAssignedEmployee: position => position.id === 5 ? null : ({id: 10, personId: "same-person"}),
     escapeHTML: value => value,
     selectDepartment() {}
   });
@@ -89,20 +107,21 @@ test("sidebar orders Overall, OPERATION, then sorted departments and counts the 
     extractFunction("isOverallView"),
     extractFunction("isOperationView"),
     extractFunction("getOperationRenderState"),
+    extractFunction("renderScopeCounts"),
     extractFunction("renderSidebarDeptList"),
     "renderSidebarDeptList();"
   ].join("\n"), context);
 
   const items = [...list.innerHTML.matchAll(
-    /<button[^>]*data-dept="([^"]+)"[^>]*>\s*<span>([^<]+)<\/span>\s*<span class="department-count">(\d+)<\/span>/g
-  )].map(match => ({ scope: match[1], label: match[2], count: Number(match[3]) }));
+    /<button[^>]*data-dept="([^"]+)"[^>]*>\s*<span>([^<]+)<\/span>\s*<span class="department-counts"[^>]*><span class="department-count">P (\d+)<\/span><span class="department-count">S (\d+)<\/span>/g
+  )].map(match => ({ scope: match[1], label: match[2], count: Number(match[3]), people: Number(match[4]) }));
 
   assert.deepEqual(items, [
-    { scope: "All", label: "Overall View", count: 4 },
-    { scope: "__operation__", label: "OPERATION", count: 2 },
-    { scope: "Accounting", label: "Accounting", count: 1 },
-    { scope: "Executive", label: "Executive", count: 2 },
-    { scope: "Sales", label: "Sales", count: 1 }
+    { scope: "All", label: "Overall View", count: 4, people: 1 },
+    { scope: "__operation__", label: "OPERATION", count: 2, people: 1 },
+    { scope: "Accounting", label: "Accounting", count: 1, people: 0 },
+    { scope: "Executive", label: "Executive", count: 2, people: 1 },
+    { scope: "Sales", label: "Sales", count: 1, people: 1 }
   ]);
 });
 
@@ -150,6 +169,7 @@ test("Overall, OPERATION, and department navigation are native keyboard controls
       }
     },
     getChartModePositions: () => positions,
+    getAssignedEmployee: () => null,
     escapeHTML: value => value,
     selectDepartment: dept => activations.push(dept)
   });
@@ -160,6 +180,7 @@ test("Overall, OPERATION, and department navigation are native keyboard controls
     extractFunction("isOverallView"),
     extractFunction("isOperationView"),
     extractFunction("getOperationRenderState"),
+    extractFunction("renderScopeCounts"),
     extractFunction("renderSidebarDeptList")
   ].join("\n"), context);
 

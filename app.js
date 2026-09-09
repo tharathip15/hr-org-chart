@@ -3702,13 +3702,19 @@ function renderSidebarStats() {
 }
 
 // Build department items list in sidebar
+function renderScopeCounts(scopePositions) {
+    const people = new Set(scopePositions.map(getAssignedEmployee).filter(Boolean)
+        .map(employee => employee.personId ? `person:${employee.personId}` : `employee:${employee.id}`));
+    return `<span class="department-counts" title="P: จำนวนตำแหน่ง · S: จำนวนคนไม่ซ้ำ" aria-label="${scopePositions.length} ตำแหน่ง, ${people.size} คนไม่ซ้ำ"><span class="department-count">P ${scopePositions.length}</span><span class="department-count">S ${people.size}</span></span>`;
+}
+
 function renderSidebarDeptList() {
     const list = document.getElementById("sidebar-dept-list");
 
-    // Department navigation filters planned seats, so its badges count positions too.
+    // Count real positions and distinct assigned people within each visible scope.
     const visibleChartPositions = getChartModePositions();
     const deptCounts = EmployeeDirectory.getDepartmentCounts(visibleChartPositions);
-    const operationCount = getOperationRenderState(visibleChartPositions).visiblePositions.length;
+    const operationPositions = getOperationRenderState(visibleChartPositions).visiblePositions;
     
     // Sort departments alphabetically
     const sortedDepts = Object.keys(deptCounts).sort();
@@ -3718,14 +3724,14 @@ function renderSidebarDeptList() {
             <button type="button" class="department-item ${isOverallView() ? "active" : ""}"
                 data-dept="All" aria-current="${isOverallView() ? "page" : "false"}">
                 <span>Overall View</span>
-                <span class="department-count">${visibleChartPositions.length}</span>
+                ${renderScopeCounts(visibleChartPositions)}
             </button>
         </li>
         <li>
             <button type="button" class="department-item operation-item ${isOperationView() ? "active" : ""}"
                 data-dept="${ChartViewScope.OPERATION_VIEW_ID}" aria-current="${isOperationView() ? "page" : "false"}">
                 <span>OPERATION</span>
-                <span class="department-count">${operationCount}</span>
+                ${renderScopeCounts(operationPositions)}
             </button>
         </li>
     `;
@@ -3735,7 +3741,7 @@ function renderSidebarDeptList() {
             <button type="button" class="department-item ${selectedDept === dept ? "active" : ""}"
                 data-dept="${escapeHTML(dept)}" aria-current="${selectedDept === dept ? "page" : "false"}">
                 <span>${escapeHTML(dept)}</span>
-                <span class="department-count">${deptCounts[dept]}</span>
+                ${renderScopeCounts(visibleChartPositions.filter(position => (String(position.department || "Unassigned").trim() || "Unassigned") === dept))}
             </button>
         </li>
     `).join("");
