@@ -1,9 +1,11 @@
+import {prepareCompanySession} from '../server/pfig-sso/index.mjs';
 import { supabase } from "./_helpers/supabase.js";
 import { requireEditorWithCsrf } from "./_helpers/session.js";
 
 const MAX_BODY_SIZE = 512 * 1024;
 
 export default async function handler(request, response) {
+  if(request.method!=='GET'&&process.env.PFIG_SSO_ENABLED==='1'&&!await prepareCompanySession(request,response))return;
   if (request.method === "GET") {
     await handleGet(response);
     return;

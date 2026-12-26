@@ -520,6 +520,7 @@ let highlightedConnections = new Set();
 let selectedConnection = null;
 let activeConnectionRouteDrag = null;
 let selectedDept = "All"; // "All" or department name
+let lastDepartmentClick = null;
 let chartMode = "current";
 let currentScale = 1.0;
 let panX = 0;
@@ -532,14 +533,12 @@ let presentationPan = null;
 let presentationFitToken = 0;
 let presentationNavigationCommand = null;
 let isLayoutLocked = false;
+let workspaceEditing = false;
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "hr_org_sidebar_collapsed";
 const PRESENTATION_HUD_HIDE_DELAY_MS = 1500;
 
 // Dragging state
-let isDragging = false;
-let startX = 0;
-let startY = 0;
 let dragDropCombineTargetId = null;
 
 // DOM Elements
@@ -619,6 +618,7 @@ function updateSidebarControl() {
     appContainer.classList.toggle("sidebar-collapsed", isSidebarCollapsed);
     button.setAttribute("aria-expanded", String(!isSidebarCollapsed));
     button.title = isSidebarCollapsed ? "Show sidebar" : "Hide sidebar";
+    button.setAttribute("aria-label", button.title);
     button.innerHTML = `
         <i data-lucide="${isSidebarCollapsed ? "panel-left-open" : "panel-left-close"}"></i>
         <span>${isSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}</span>
@@ -639,17 +639,17 @@ function setSidebarCollapsed(collapsed, { persist = true, refit = true } = {}) {
     }
 
     if (refit) {
-        setTimeout(() => {
+        requestAnimationFrame(() => {
             drawConnections();
             fitToScreen();
-        }, 300);
+        });
     }
 }
 
 function restoreWorkspaceDisplayState() {
-    let shouldCollapseSidebar = false;
+    let shouldCollapseSidebar = true;
     try {
-        shouldCollapseSidebar = localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "true";
+        shouldCollapseSidebar = localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) !== "false";
     } catch (error) {
         console.warn("Failed to load sidebar state:", error);
     }
@@ -777,6 +777,7 @@ function executePresentationCommand(command) {
 }
 
 function handlePresentationKeydown(event) {
+    if (!isPresentationMode && document.querySelector(".modal.active, .drawer.active, dialog[open], .workspace-menu:is(.is-open, :popover-open)")) return;
     const target = event.target;
     const isEditing = target instanceof HTMLElement && (
         target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)
@@ -843,6 +844,7 @@ function setPresentationMode(enabled, { syncFullscreen = true } = {}) {
     const shouldEnable = Boolean(enabled);
 
     if (shouldEnable && !wasPresentationMode) {
+        overviewUI.exitFull();
         const slides = typeof getPresentationSlides === "function" ? getPresentationSlides() : [];
         const snapshot = typeof capturePresentationSnapshot === "function" ? capturePresentationSnapshot() : null;
         const chartCanvas = document.getElementById("chart-canvas");
@@ -857,6 +859,7 @@ function setPresentationMode(enabled, { syncFullscreen = true } = {}) {
                 : 0
         };
         isPresentationMode = true;
+        overviewUI.render();
         // The pointer shield cannot prevent keyboard focus reaching chart controls.
         if (chartCanvas) chartCanvas.inert = true;
         clearConnectionRouteEditing({ redraw: false });
@@ -921,7 +924,7 @@ function isViewerMode() {
 }
 
 function isLayoutEditingBlocked() {
-    return isLayoutLocked || isViewerMode();
+    return !workspaceEditing || isLayoutLocked || isViewerMode();
 }
 
 function updateLayoutLockUI() {
@@ -934,6 +937,10 @@ function updateLayoutLockUI() {
         clearConnectionRouteEditing({ preserveSelection: true });
     }
 
+    const edit = document.getElementById("workspace-edit");
+    document.body.classList.toggle("workspace-view", !workspaceEditing);
+    document.getElementById("workspace-view")?.setAttribute("aria-pressed", String(!workspaceEditing));
+    edit?.setAttribute("aria-pressed", String(workspaceEditing));
     document.body.classList.toggle("layout-locked", isLayoutLocked);
     if (banner) banner.setAttribute("aria-hidden", String(!isLayoutLocked));
 
@@ -946,7 +953,7 @@ function updateLayoutLockUI() {
         button.title = viewer
             ? `Only editors can ${isLayoutLocked ? "unlock" : "lock"} the shared layout`
             : `${actionLabel} editing`;
-        button.innerHTML = `<i data-lucide="${isLayoutLocked ? "lock" : "lock-open"}"></i>`;
+        button.innerHTML = `<i data-lucide="${isLayoutLocked ? "lock" : "lock-open"}"></i> ${actionLabel}`;
     }
 
     if (autoLayoutButton) {
@@ -969,6 +976,7 @@ async function toggleLayoutLock() {
         showNotification("Only editors can change the shared layout lock.", "error");
         return;
     }
+    cancelChartEdit();
     isLayoutLocked = !isLayoutLocked;
     updateLayoutLockUI();
     renderAnnotations();
@@ -1031,7 +1039,7 @@ function canEditHr() {
 
 function getConnectionRouteCapabilities() {
     return ConnectionRouting.getCapabilities({
-        canEdit: canEditHr(),
+        canEdit: workspaceEditing && canEditHr(),
         locked: isLayoutLocked,
         presentation: isPresentationMode
     });
@@ -1212,6 +1220,8 @@ function applyAuthSession(session) {
         }
         : null;
     document.body.classList.toggle("role-viewer", !authSession?.canEdit);
+    if (!canEditHr()) workspaceEditing = false;
+    document.body.classList.toggle("workspace-view", !workspaceEditing);
     if (hadEditAccess && !canEditHr()) {
         clearConnectionRouteEditing();
     }
@@ -1227,7 +1237,15 @@ function applyAuthSession(session) {
 function updateAuthControls() {
     const button = document.getElementById("btn-admin-login");
     const isAdmin = authSession?.canEdit === true;
+    // The HR personnel link stays read-only. Open a separate PFIG sign-in flow
+    // for module admins without reusing the viewer session for writes.
+    const editorSignIn = document.getElementById("hr-editor-signin");
+    if (editorSignIn) {
+        editorSignIn.hidden = !(isHrViewerLaunch() && authSession?.identity.readOnly === true
+            && authSession.identity.canStartEditorSignIn === true && !isAdmin);
+    }
     if (button) {
+        button.hidden = isHrViewerLaunch();
         button.innerHTML = isAdmin
             ? `<i data-lucide="log-out"></i> Sign out Admin`
             : `<i data-lucide="shield-check"></i> Admin Sign in`;
@@ -1266,6 +1284,10 @@ function hideLoginOverlay() {
     if (error) error.style.display = "none";
 }
 
+function isHrViewerLaunch() {
+    return new URLSearchParams(window.location?.search).get("view") === "hr";
+}
+
 async function authenticatedFetch(input, options = {}) {
     const {
         suppressAuthFeedback = false,
@@ -1273,6 +1295,7 @@ async function authenticatedFetch(input, options = {}) {
     } = options;
     const method = String(fetchOptions.method || "GET").toUpperCase();
     const headers = new Headers(fetchOptions.headers || {});
+    if (isHrViewerLaunch()) headers.set("X-PFIG-Org-Chart-View", "hr");
     if (
         !["GET", "HEAD", "OPTIONS"].includes(method)
         && authSession?.csrfToken
@@ -1313,6 +1336,10 @@ async function readServerSession() {
             return null;
         }
         const session = await response.json();
+        if (isHrViewerLaunch() && (session.identity?.readOnly !== true || session.identity.canEdit !== false)) {
+            applyAuthSession(null);
+            return null;
+        }
         applyAuthSession(session);
         return session;
     } catch (error) {
@@ -1589,6 +1616,20 @@ function setupAuthListeners() {
 
 async function startApplication() {
     if (appStarted) return;
+    if (isHrViewerLaunch()) {
+        const session = await readServerSession();
+        if (!session) {
+            document.getElementById("app-container").inert = true;
+            document.getElementById("hr-viewer-signin").classList.add("active");
+            document.getElementById("hr-viewer-retry")?.focus();
+            hideLoader();
+            return;
+        }
+        document.getElementById("sync-status").textContent = "อ่านอย่างเดียว";
+        appStarted = true;
+        await init();
+        return;
+    }
     await loadRuntimeConfig();
     const callback = await processMicrosoftCallback();
     const serverSession = callback.session || await readServerSession();
@@ -2525,7 +2566,7 @@ function setPhotoPreview(photoUrl, name = "") {
     } else {
         preview.innerHTML = `<i data-lucide="camera"></i>`;
         preview.classList.remove("has-photo");
-        lucide.createIcons();
+        refreshDisplayModeIcons();
     }
 }
 
@@ -2644,8 +2685,234 @@ async function handleImportFileChange(e) {
     reader.readAsText(file);
 }
 
-// Set up UI and canvas event listeners
+// A drag may produce a compatibility click or none at all. Reset on the next press.
+let suppressChartClick = false;
+
+function cancelChartEdit() {
+    if (activeDragCard) handleCardDragEnd({ type: "pointercancel", pointerId: dragPointerId });
+    if (activeAnnotationGesture) finishAnnotationGesture({ type: "pointercancel", pointerId: activeAnnotationGesture.pointerId });
+    if (activeConnectionRouteDrag) handleConnectionRoutePointerCancel(activeConnectionRouteDrag);
+}
+
+function setupChartGestures() {
+    let spaceHeld = false;
+    let pan = null;
+    const touches = new Map();
+    let pinch = null;
+    document.addEventListener("keydown", event => {
+        if (isPresentationMode || event.ctrlKey || event.metaKey || event.altKey ||
+            event.target.closest("input, textarea, select, [contenteditable=true]") ||
+            document.querySelector(".modal.active, .drawer.active, dialog[open], .workspace-menu:is(.is-open, :popover-open)")) return;
+        if (event.code === "Space" && (!event.target.closest("button") || !event.target.matches(":focus-visible"))) {
+            event.preventDefault();
+            spaceHeld = true;
+        }
+        if (event.repeat) return;
+        if (event.key.toLowerCase() === "f") fitToScreen();
+        if (event.key === "0") overviewUI.goHome();
+        if (event.key === "Escape") {
+            resetGestures();
+            overviewUI.exitFull();
+            selectAnnotation(null);
+            clearConnectionRouteEditing();
+        }
+    });
+    window.addEventListener("keyup", e => { if (e.code === "Space") spaceHeld = false; });
+    function endPan() {
+        pan = null;
+        viewport.style.cursor = "";
+    }
+    function resetGestures() {
+        spaceHeld = false;
+        touches.clear();
+        pinch = null;
+        endPan();
+        cancelChartEdit();
+    }
+    window.addEventListener("blur", resetGestures);
+    window.addEventListener("pagehide", resetGestures);
+    document.addEventListener("visibilitychange", () => { if (document.hidden) resetGestures(); });
+    window.addEventListener("resize", resetGestures);
+
+    function measurePair() {
+        const [a, b] = touches.values();
+        const rect = viewport.getBoundingClientRect();
+        return {
+            x: (a.x + b.x) / 2 - rect.left,
+            y: (a.y + b.y) / 2 - rect.top,
+            distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y))
+        };
+    }
+
+    viewport.addEventListener("pointerdown", e => {
+        if (isPresentationMode || e.button !== 0) return;
+        if (!touches.size && e.isPrimary) suppressChartClick = false;
+        const control = e.target.closest("button,input,select,textarea,a,[contenteditable=true],#overview-nav,.annotation-toolbar,.connection-route-toolbar,.drawer,.modal");
+        if (control && !(e.pointerType === "touch" && touches.size)) return;
+        if (e.pointerType === "touch") {
+            if (e.isPrimary && touches.size) resetGestures();
+            touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            if (touches.size > 1) {
+                e.stopPropagation();
+                suppressChartClick = true;
+                endPan();
+                cancelChartEdit();
+                if (touches.size === 2) {
+                    const pair = measurePair();
+                    pinch = {
+                        distance: pair.distance, scale: currentScale,
+                        x: (pair.x - panX) / currentScale, y: (pair.y - panY) / currentScale
+                    };
+                    for (const id of touches.keys()) {
+                        try { viewport.setPointerCapture(id); } catch {}
+                    }
+                } else pinch = null;
+                return;
+            }
+        }
+        if (!e.isPrimary || pan || activeDragCard || activeAnnotationGesture || activeConnectionRouteDrag) {
+            e.stopPropagation();
+            return;
+        }
+        if (!spaceHeld && !isLayoutEditingBlocked() &&
+            e.target.closest(".node-card,.annotation-card,.annotation-text-wrapper,.connection-hit-path,.connection-route-handle")) return;
+        e.stopPropagation();
+        if (e.pointerType === "mouse") e.preventDefault();
+        if (document.activeElement?.matches("button,input,textarea,[contenteditable=true]")) document.activeElement.blur();
+        pan = { id: e.pointerId, x: e.clientX, y: e.clientY, left: panX, top: panY };
+        if (selectedConnection) clearConnectionRouteEditing();
+    }, true);
+    window.addEventListener("pointermove", e => {
+        if (isPresentationMode) return;
+        if (touches.has(e.pointerId)) {
+            touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            if (pinch) {
+                const pair = measurePair();
+                const scale = Math.max(Math.min(0.03, pinch.scale), Math.min(3, pinch.scale * pair.distance / pinch.distance));
+                setCanvasZoom(scale, pair.x - pinch.x * scale, pair.y - pinch.y * scale);
+                return;
+            }
+        }
+        if (pan?.id !== e.pointerId) return;
+        const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+        if (!pan.moved) {
+            if (Math.hypot(dx, dy) < 5) return;
+            try { viewport.setPointerCapture(e.pointerId); } catch {}
+            pan.moved = true;
+            suppressChartClick = true;
+            viewport.style.cursor = "grabbing";
+        }
+        panX = pan.left + dx;
+        panY = pan.top + dy;
+        updateCanvasTransform();
+    });
+    function finishPointer(e) {
+        if (touches.delete(e.pointerId)) pinch = null;
+        if (pan?.id === e.pointerId) endPan();
+    }
+    window.addEventListener("pointerup", finishPointer);
+    window.addEventListener("pointercancel", finishPointer);
+    viewport.addEventListener("lostpointercapture", e => {
+        // A child loses implicit capture when the viewport takes over.
+        if (e.target === viewport) finishPointer(e);
+    });
+    viewport.addEventListener("click", e => {
+        if (!isPresentationMode && suppressChartClick && e.detail) {
+            e.stopPropagation();
+            e.preventDefault();
+        }
+    }, true);
+
+    viewport.addEventListener("dragstart", e => {
+        if (e.target.closest(".node-card")) e.preventDefault();
+    });
+}
+
+function setupWorkspaceMenus() {
+    document.querySelectorAll(".workspace-menu").forEach(menu => {
+        const trigger = document.querySelector(`[popovertarget="${menu.id}"]`);
+        // Safari versions without the Popover API otherwise render both menus inline.
+        const native = typeof menu.hidePopover === "function";
+        function toggleFallback(open) {
+            menu.classList.toggle("is-open", open);
+            trigger.setAttribute("aria-expanded", String(open));
+        }
+        if (!native) {
+            menu.removeAttribute("popover");
+            trigger.setAttribute("aria-controls", menu.id);
+            toggleFallback(false);
+            trigger.addEventListener("click", () => toggleFallback(!menu.classList.contains("is-open")));
+            document.addEventListener("click", e => {
+                if (!trigger.contains(e.target) && !menu.contains(e.target)) toggleFallback(false);
+            });
+            document.addEventListener("keydown", e => {
+                if (e.key === "Escape" && menu.classList.contains("is-open")) {
+                    toggleFallback(false);
+                    trigger.focus();
+                }
+            });
+        }
+        menu.addEventListener("click", e => {
+            if (!e.target.closest("button")) return;
+            if (native) menu.hidePopover();
+            else toggleFallback(false);
+        }, true);
+    });
+}
+
+function setupDialogViewport() {
+    // iPadOS can pan the visual viewport when the keyboard opens without resizing the layout.
+    const visual = window.visualViewport;
+    if (visual && window.matchMedia("(any-pointer: coarse)").matches) {
+        const updateDialogBounds = () => {
+            const style = document.documentElement.style;
+            if (Math.abs(visual.scale - 1) > 0.01) {
+                style.removeProperty("--dialog-height");
+                style.removeProperty("--dialog-top");
+                return;
+            }
+            style.setProperty("--dialog-height", `${visual.height}px`);
+            style.setProperty("--dialog-top", `${visual.offsetTop}px`);
+        };
+        visual.addEventListener("resize", updateDialogBounds);
+        visual.addEventListener("scroll", updateDialogBounds);
+        updateDialogBounds();
+    }
+}
+
 function setupEventListeners() {
+    setupWorkspaceMenus();
+    setupDialogViewport();
+    document.querySelectorAll(".annotation-toolbar button[title]").forEach(button => {
+        button.setAttribute("aria-label", button.title);
+    });
+
+    function setWorkspaceEditing(enabled) {
+        if (!canEditHr() || isPresentationMode || enabled === workspaceEditing) return;
+        cancelChartEdit();
+        workspaceEditing = enabled;
+        clearConnectionRouteEditing();
+        selectAnnotation(null);
+        renderAll();
+    }
+    document.getElementById("workspace-edit").onclick = () => setWorkspaceEditing(true);
+    document.getElementById("workspace-view").onclick = () => setWorkspaceEditing(false);
+    document.getElementById("quick-position").onclick = () => openEmployeeForm(null, "position");
+    document.getElementById("quick-vacant").onclick = () => openEmployeeForm(null, "vacant");
+    document.getElementById("quick-assign").onclick = () => openEmployeeForm(null, "assign");
+    document.getElementById("btn-hidden-people")?.addEventListener("click", () => {
+        if (isPresentationMode) return;
+        renderHiddenPeopleList();
+        document.getElementById("hidden-people-dialog").showModal();
+    });
+    document.getElementById("close-hidden-people")?.addEventListener("click", () => {
+        document.getElementById("hidden-people-dialog").close();
+    });
+    document.getElementById("restore-all-hidden-people")?.addEventListener("click", () => {
+        if (changeHiddenPeople(() => ChartVisibility.restoreAll(selectedDept, chartMode))) {
+            document.getElementById("close-hidden-people").focus();
+        }
+    });
     const selectConnectionFromTarget = target => {
         const hitPath = target.closest(".connection-hit-path");
         if (!hitPath || !getConnectionRouteCapabilities().selectable) return false;
@@ -2751,54 +3018,8 @@ function setupEventListeners() {
         zoomAtViewportPoint(e.clientX, e.clientY, e.deltaY);
     }, { passive: false });
     
-    // Drag/Pan Canvas
-    viewport.addEventListener("mousedown", (e) => {
-        // Left click only
-        if (e.button !== 0) return;
-        // Don't drag if clicking buttons, input fields or profile cards
-        if (e.target.closest(".node-card") || e.target.closest("button") || e.target.closest("input") || e.target.closest(".drawer") || e.target.closest(".modal") || e.target.closest(".annotation-card") || e.target.closest(".annotation-text-wrapper") || e.target.closest(".connection-hit-path") || e.target.closest(".connection-route-handle") || e.target.closest(".connection-route-toolbar")) return;
+    setupChartGestures();
 
-        if (selectedConnection) {
-            selectedConnection = null;
-            requestConnectionDraw();
-            updateConnectionRouteToolbar();
-        }
-        
-        isDragging = true;
-        viewport.style.cursor = "grabbing";
-        startX = e.clientX - panX;
-        startY = e.clientY - panY;
-    });
-    
-    window.addEventListener("mousemove", (e) => {
-        if (!isDragging) return;
-        panX = e.clientX - startX;
-        panY = e.clientY - startY;
-        updateCanvasTransform();
-    });
-    
-    window.addEventListener("mouseup", () => {
-        if (isDragging) {
-            isDragging = false;
-            viewport.style.cursor = "grab";
-        }
-    });
-    
-    // Viewport drag and drop to make employee top-level
-    viewport.addEventListener("dragover", (e) => {
-        e.preventDefault();
-    });
-    
-    viewport.addEventListener("drop", (e) => {
-        // Only handle if dropped directly on viewport/canvas, not on a card
-        if (e.target.closest(".node-card") || e.target.closest(".drawer") || e.target.closest(".modal")) return;
-        
-        e.preventDefault();
-        if (draggedId !== null) {
-            openDropActionModal(draggedId, null);
-        }
-    });
-    
     // Export Backup data
     document.getElementById("btn-export-data").addEventListener("click", () => {
         const backupData = {
@@ -3025,6 +3246,12 @@ function setupEventListeners() {
     document.getElementById("btn-close-position").addEventListener("click", preparePositionClosure);
     document.getElementById("btn-save-position-lifecycle").addEventListener("click", savePositionLifecycle);
     document.getElementById("close-form-modal").addEventListener("click", closeFormModal);
+    document.getElementById("form-modal").addEventListener("keydown", event => {
+        if (event.key === "Escape" && !event.isComposing) {
+            event.stopPropagation();
+            closeFormModal();
+        }
+    });
     document.getElementById("btn-cancel-form").addEventListener("click", closeFormModal);
     document.getElementById("form-modal-overlay").addEventListener("click", closeFormModal);
     document.getElementById("close-position-modal").addEventListener("click", closePositionsModal);
@@ -3191,6 +3418,7 @@ function setupEventListeners() {
 
 // Update the canvas scale and pan position
 function updateCanvasTransform() {
+    overviewUI.refresh();
     canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${currentScale})`;
     canvas.style.setProperty("--canvas-scale", currentScale);
     document.getElementById("zoom-percent").innerText = `${Math.round(currentScale * 100)}%`;
@@ -3209,7 +3437,7 @@ function setCanvasZoom(nextScale, nextPanX, nextPanY) {
 function zoomAtViewportPoint(clientX, clientY, deltaY) {
     const zoomFactor = 1.1;
     const unclampedScale = deltaY < 0 ? currentScale * zoomFactor : currentScale / zoomFactor;
-    const minimumScale = typeof isPresentationMode !== "undefined" && isPresentationMode ? Number.EPSILON : 0.15;
+    const minimumScale = typeof isPresentationMode !== "undefined" && isPresentationMode ? Number.EPSILON : Math.min(currentScale, 0.03);
     const nextScale = Math.max(minimumScale, Math.min(3, unclampedScale));
     const rect = viewport.getBoundingClientRect();
     const pointX = clientX - rect.left;
@@ -3266,7 +3494,7 @@ function movePresentationPan(event) {
 
 // Simple Zoom function
 function zoom(factor) {
-    const minimumScale = typeof isPresentationMode !== "undefined" && isPresentationMode ? Number.EPSILON : 0.15;
+    const minimumScale = typeof isPresentationMode !== "undefined" && isPresentationMode ? Number.EPSILON : Math.min(currentScale, 0.03);
     const nextScale = Math.max(minimumScale, Math.min(3.0, currentScale * factor));
     
     // Centering the zoom in the middle of the viewport
@@ -3319,38 +3547,30 @@ function getTreeContentBounds({ includeAnnotations = false } = {}) {
 function fitToScreen() {
     updateCanvasBounds();
     
-    const bounds = getTreeContentBounds({ includeAnnotations: isPresentationMode });
-    if (bounds.width === 0 || bounds.height === 0) return;
-    
-    const viewportRect = viewport.getBoundingClientRect();
-    
-    const padding = 80; // Add some breathing room around the tree
-    const scaleX = (viewportRect.width - padding * 2) / bounds.width;
-    const scaleY = (viewportRect.height - padding * 2) / bounds.height;
-    
-    // Presentations favor complete containment; normal editing retains its readable floor.
-    const minimumScale = isPresentationMode ? Number.EPSILON : 0.3;
-    const nextScale = Math.max(minimumScale, Math.min(1.2, Math.min(scaleX, scaleY)));
-    
-    // Center compact trees, but keep oversized trees anchored inside the chart viewport.
-    const scaledContentWidth = bounds.width * nextScale;
-    const availableWidth = viewportRect.width - padding * 2;
-    let nextPanX;
-    if (scaledContentWidth > availableWidth) {
-        nextPanX = padding - bounds.minX * nextScale;
-    } else {
-        const centerX = bounds.minX + bounds.width / 2;
-        nextPanX = (viewportRect.width / 2) - centerX * nextScale;
-    }
-    const nextPanY = 80 - bounds.minY * nextScale;
-
+    const bounds = getTreeContentBounds({ includeAnnotations: true });
+    if (!(bounds.width > 0 && bounds.height > 0)) return;
+    const { width, height } = viewport.getBoundingClientRect();
+    if (!width || !height) return;
+    const padding = Math.min(isPresentationMode ? 80 : 24, width / 8, height / 8);
+    const toolbarHeight = viewport.querySelector?.("#annotation-toolbar")?.offsetHeight || 0;
+    const navHeight = viewport.querySelector?.("#overview-nav")?.offsetHeight || 0;
+    const top = toolbarHeight ? toolbarHeight + 20 : 0;
+    const bottom = navHeight ? navHeight + 12 : 0;
+    const nextScale = Math.min(1.2, (width - padding * 2) / bounds.width,
+        Math.max(1, height - padding * 2 - top - bottom) / bounds.height);
+    const nextPanX = (width - bounds.width * nextScale) / 2 - bounds.minX * nextScale;
+    const nextPanY = (height + top - bottom - bounds.height * nextScale) / 2 - bounds.minY * nextScale;
     setCanvasZoom(nextScale, nextPanX, nextPanY);
 }
 
 // Highlight employee and zoom into them
 function focusAndHighlightEmployee(id) {
     renderAll(); // Full redraw to clear previous filters/highlights
-    const assignedPosition = positions.find(position => position.employeeId === id);
+    const assignedPosition = currentChartRenderContext.realVisiblePositions.find(p => getAssignedEmployee(p)?.id === id);
+    if (!assignedPosition) {
+        showEmployeeDetails(id);
+        return;
+    }
     const targetCardId = assignedPosition
         ? currentChartRenderContext?.realToDisplayId.get(assignedPosition.id) ?? assignedPosition.id
         : id;
@@ -3358,7 +3578,7 @@ function focusAndHighlightEmployee(id) {
     const card = document.querySelector(`.node-card[data-id="${targetCardId}"]`);
     if (!card) {
         // Employee might be hidden under a collapsed node. Find and expand path!
-        expandPathToEmployee(id);
+        expandPathToEmployee(id, assignedPosition.id);
         renderAll();
     }
     
@@ -3368,6 +3588,7 @@ function focusAndHighlightEmployee(id) {
         if (!targetCard) return;
         
         targetCard.classList.add("highlighted");
+        if (!workspaceEditing) overviewUI.centerCard(targetCard);
         
         // Centering viewport on the target card using canvas-local coordinates
         const viewportRect = viewport.getBoundingClientRect();
@@ -3379,19 +3600,21 @@ function focusAndHighlightEmployee(id) {
         
         updateCanvasTransform();
         drawConnections();
-        showEmployeeDetails(id);
+        showEmployeeDetails(id, assignedPosition.id);
     }, 100);
 }
 
 // Recursively expand all managers of an employee so they are visible
-function expandPathToEmployee(id) {
+function expandPathToEmployee(id, positionId = null) {
     if (!ChartViewScope.supportsCollapse(selectedDept)) return;
-    const position = positions.find(position => position.employeeId === id) || positions.find(position => position.id === id);
+    const position = positions.find(p => p.id === positionId) || positions.find(position => position.employeeId === id) || positions.find(position => position.id === id);
     let displayPositionId = position
         ? currentChartRenderContext?.realToDisplayId.get(position.id) ?? position.id
         : id;
 
-    while (displayPositionId !== null && displayPositionId !== undefined) {
+    const visited = new Set();
+    while (displayPositionId != null && !visited.has(displayPositionId)) {
+        visited.add(displayPositionId);
         const managerId = currentChartRenderContext?.effectiveManagerByDisplayId.get(displayPositionId) ?? null;
         if (managerId === null) break;
         getCollapsedRealPositionIdsForDisplayId(managerId).forEach(positionId => {
@@ -3410,7 +3633,7 @@ function isOperationView() {
 }
 
 function chartStructuralActionsAllowed() {
-    return !ChartViewScope.blocksStructuralActions(selectedDept) && canEditHr();
+    return !ChartViewScope.blocksStructuralActions(selectedDept) && workspaceEditing && canEditHr();
 }
 
 function getCollapsedRealPositionIdsForDisplayId(positionId, renderContext = currentChartRenderContext) {
@@ -3436,7 +3659,7 @@ function toggleNode(id) {
         activeCollapsedNodes.add(id);
     }
     
-    if (canEditHr()) savePreferences();
+    if (workspaceEditing && canEditHr()) savePreferences();
     renderAll();
     fitToScreen();
 }
@@ -3449,7 +3672,7 @@ async function expandAllCollapsedNodes() {
     activeCollapsedNodes.clear();
     renderAll();
     fitToScreen();
-    return canEditHr() ? savePreferences() : true;
+    return workspaceEditing && canEditHr() ? savePreferences() : true;
 }
 
 // Reset highlights
@@ -3478,10 +3701,12 @@ function getOperationRenderState(modePositions) {
 
 function buildChartRenderContext() {
     const modePositions = getChartModePositions();
+    const filterVisible = items => typeof ChartVisibility === "undefined" ? items
+        : ChartVisibility.filterPositions(items, employees, selectedDept, chartMode);
     if (isOperationView()) {
         const operationState = getOperationRenderState(modePositions);
         const operationVisiblePositions = operationState.status === "ready"
-            ? operationState.visiblePositions
+            ? filterVisible(operationState.visiblePositions)
             : [];
         const operationVisibleIds = new Set(operationVisiblePositions.map(position => position.id));
         const effectiveManagers = OrgHierarchy.buildEffectiveManagerByRealId(
@@ -3523,13 +3748,13 @@ function buildChartRenderContext() {
         };
     }
 
-    const realVisiblePositions = isOverallView()
+    const realVisiblePositions = filterVisible(isOverallView()
         ? modePositions
-        : modePositions.filter(position => position.department === selectedDept);
+        : modePositions.filter(position => position.department === selectedDept));
     const realVisibleIds = new Set(realVisiblePositions.map(position => position.id));
     const overviewRenderModel = OverviewGroupConsumer.buildRenderModel(
         positions,
-        modePositions
+        filterVisible(modePositions)
     );
     const overviewEffectiveManagerByRealId = overviewRenderModel.overviewEffectiveManagerByRealId;
     const viewEffectiveManagerByRealId = isOverallView()
@@ -3609,6 +3834,7 @@ function updateChartModeControls() {
     });
 
     const title = document.getElementById("current-view-title");
+    title.dataset.timeframe = chartMode === "future" ? "Future" : "";
     const desc = document.getElementById("current-view-desc");
     if (isOperationView()) {
         const operationState = getOperationRenderState(getChartModePositions());
@@ -3686,7 +3912,7 @@ function updateCollapseControls() {
 
 // Compute counts and populate sidebar
 function renderSidebarStats() {
-    const summary = EmployeeDirectory.getStaffingSummary(employees, positions);
+    const summary = getVisibleStaffing();
     document.getElementById("total-employees").innerText = summary.employeeCount;
     document.getElementById("total-positions").innerText = summary.positionCount;
     document.getElementById("total-acting-positions").innerText = summary.actingCount;
@@ -3701,8 +3927,30 @@ function renderSidebarStats() {
     );
 }
 
+// The chart already resolves date, department, hidden people and planned moves.
+// Count real seats before grouping or collapsing the display cards.
+function getVisibleStaffing() {
+    const seats = buildChartRenderContext().realVisiblePositions;
+    const people = new Set();
+    const vacantPositions = [];
+    const actingPositions = [];
+    for (const seat of seats) {
+        const person = getAssignedEmployee(seat);
+        if (person) people.add(ChartVisibility.personKey(person));
+        else vacantPositions.push(seat);
+        if (isActingPosition(seat)) actingPositions.push(seat);
+    }
+    vacantPositions.sort((a, b) => getPositionDepartment(a).localeCompare(getPositionDepartment(b))
+        || getPositionTitle(a).localeCompare(getPositionTitle(b)));
+    return { positionCount: seats.length, employeeCount: people.size, vacantPositions,
+        vacantCount: vacantPositions.length, actingPositions, actingCount: actingPositions.length };
+}
+
 // Build department items list in sidebar
-function renderScopeCounts(scopePositions) {
+function renderScopeCounts(scopePositions, scope) {
+    if (typeof ChartVisibility !== "undefined") {
+        scopePositions = ChartVisibility.filterPositions(scopePositions, employees, scope, chartMode);
+    }
     const people = new Set(scopePositions.map(getAssignedEmployee).filter(Boolean)
         .map(employee => employee.personId ? `person:${employee.personId}` : `employee:${employee.id}`));
     return `<span class="department-counts" title="P: จำนวนตำแหน่ง · S: จำนวนคนไม่ซ้ำ" aria-label="${scopePositions.length} ตำแหน่ง, ${people.size} คนไม่ซ้ำ"><span class="department-count">P ${scopePositions.length}</span><span class="department-count">S ${people.size}</span></span>`;
@@ -3724,14 +3972,14 @@ function renderSidebarDeptList() {
             <button type="button" class="department-item ${isOverallView() ? "active" : ""}"
                 data-dept="All" aria-current="${isOverallView() ? "page" : "false"}">
                 <span>Overall View</span>
-                ${renderScopeCounts(visibleChartPositions)}
+                ${renderScopeCounts(visibleChartPositions, "All")}
             </button>
         </li>
         <li>
             <button type="button" class="department-item operation-item ${isOperationView() ? "active" : ""}"
                 data-dept="${ChartViewScope.OPERATION_VIEW_ID}" aria-current="${isOperationView() ? "page" : "false"}">
                 <span>OPERATION</span>
-                ${renderScopeCounts(operationPositions)}
+                ${renderScopeCounts(operationPositions, ChartViewScope.OPERATION_VIEW_ID)}
             </button>
         </li>
     `;
@@ -3741,7 +3989,7 @@ function renderSidebarDeptList() {
             <button type="button" class="department-item ${selectedDept === dept ? "active" : ""}"
                 data-dept="${escapeHTML(dept)}" aria-current="${selectedDept === dept ? "page" : "false"}">
                 <span>${escapeHTML(dept)}</span>
-                ${renderScopeCounts(visibleChartPositions.filter(position => (String(position.department || "Unassigned").trim() || "Unassigned") === dept))}
+                ${renderScopeCounts(visibleChartPositions.filter(position => (String(position.department || "Unassigned").trim() || "Unassigned") === dept), dept)}
             </button>
         </li>
     `).join("");
@@ -3750,9 +3998,14 @@ function renderSidebarDeptList() {
     
     // Add Click listeners to departments
     list.querySelectorAll(".department-item").forEach(item => {
-        item.addEventListener("click", () => {
+        item.addEventListener("click", event => {
             const dept = item.dataset.dept;
+            // The list is replaced on selection, so native dblclick loses its target.
+            const focus = event.detail && lastDepartmentClick?.dept === dept
+                && event.timeStamp - lastDepartmentClick.time < 450;
+            lastDepartmentClick = { dept, time: event.timeStamp };
             selectDepartment(dept);
+            if (focus || window.matchMedia("(max-width: 820px)").matches) setSidebarCollapsed(true);
         });
     });
 }
@@ -3769,6 +4022,7 @@ function selectDepartment(dept) {
     setSelectedDepartment(dept);
 
     updateChartModeControls();
+    renderSidebarStats();
     renderSidebarDeptList();
     updateCollapseControls();
     renderTree();
@@ -3923,15 +4177,11 @@ function buildOverviewNodeHTML(employee, reportsMap) {
 }
 
 function wireTreeInteractions(renderContext = currentChartRenderContext) {
-    lucide.createIcons();
+    refreshDisplayModeIcons();
     
     document.querySelectorAll(".node-card").forEach(card => {
         card.addEventListener("click", () => {
             const id = parseInt(card.dataset.id, 10);
-            if (suppressCardClickId === id) {
-                suppressCardClickId = null;
-                return;
-            }
             const position = renderContext?.positionByDisplayId.get(id)
                 || positions.find(position => position.id === id);
             const members = OverviewGroupConsumer.getVisibleMembers(renderContext, id, position);
@@ -3955,10 +4205,6 @@ function wireTreeInteractions(renderContext = currentChartRenderContext) {
         btn.addEventListener("click", (e) => {
             e.stopPropagation();
             const id = parseInt(btn.dataset.id, 10);
-            if (suppressCardClickId === id) {
-                suppressCardClickId = null;
-                return;
-            }
             toggleNode(id);
         });
     });
@@ -4090,7 +4336,7 @@ function renderOperationEmptyState(status, rootPosition) {
         }
     };
     const message = messages[status] || messages.unconfigured;
-    const editorAction = canEditHr()
+    const editorAction = workspaceEditing && canEditHr()
         ? `<button type="button" class="btn btn-primary operation-empty-state-action" onclick="openPositionsModal()">Select Operation Root</button>`
         : "";
 
@@ -4139,6 +4385,7 @@ function renderTree() {
     // and connections all consume this same context.
     const renderContext = buildChartRenderContext();
     currentChartRenderContext = renderContext;
+    overviewUI.render();
     notifyOperationCycleWarning(renderContext);
     if (renderContext.viewKind === "operation" && renderContext.operationStatus !== "ready") {
         renderOperationEmptyState(renderContext.operationStatus, renderContext.operationRootPosition);
@@ -4287,7 +4534,8 @@ function createConnectionRouteHandle(kind, point, parentId, childId) {
     handle.setAttribute("class", `connection-route-handle is-${kind}`);
     handle.setAttribute("cx", point.x);
     handle.setAttribute("cy", point.y);
-    handle.setAttribute("r", 9 / currentScale);
+    const radius = window.matchMedia("(any-pointer: coarse)").matches ? 16 : 9;
+    handle.setAttribute("r", radius / currentScale);
     handle.dataset.parentId = String(parentId);
     handle.dataset.childId = String(childId);
     svgOverlay.appendChild(handle);
@@ -4387,6 +4635,8 @@ function handleConnectionRoutePointerDown(event) {
         childId,
         pointerId: event.pointerId,
         scopeKey,
+        startX: event.clientX,
+        startY: event.clientY,
         beforeRoutes: structuredClone(storagePosition.connectionRoutes),
         handle,
         captureElement: svgOverlay,
@@ -4414,6 +4664,9 @@ function handleConnectionRoutePointerMove(event) {
         return;
     }
 
+    const drag = activeConnectionRouteDrag;
+    if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5) return;
+    drag.moved = true;
     const storagePosition = getConnectionRouteStoragePosition(activeConnectionRouteDrag.childId);
     const route = ConnectionRouting.updateDrag(
         activeConnectionRouteDrag.model,
@@ -4434,7 +4687,9 @@ async function handleConnectionRoutePointerUp(event) {
         return;
     }
 
+    const moved = activeConnectionRouteDrag.moved;
     clearActiveConnectionRouteDrag(false);
+    if (!moved) return;
     latestPositionsSavePromise = savePositions();
     const saved = await latestPositionsSavePromise;
     if (!saved) renderTree();
@@ -4448,6 +4703,7 @@ function handleConnectionRoutePointerCancel(event) {
 }
 
 function handleConnectionRouteLostPointerCapture(event) {
+    if (event.target && event.target !== svgOverlay) return;
     handleConnectionRoutePointerCancel(event);
 }
 
@@ -4699,12 +4955,19 @@ function getCompatibleOverviewPositions(employeeId, selectedPosition) {
 function showEmployeeDetails(id, selectedPositionId = null) {
     const emp = employees.find(e => e.id === id);
     if (!emp) return;
+    document.getElementById("btn-hide-person").onclick = () => {
+        if (isPresentationMode) return;
+        if (changeHiddenPeople(() => ChartVisibility.hide(emp, selectedDept, chartMode))) closeDetailDrawer();
+    };
 
     const employeePositions = getEmployeeRealPositions(emp);
     const selectedPosition = employeePositions.find(position => position.id === Number(selectedPositionId))
         || getPrimaryPositionForEmployee(id)
         || employeePositions[0]
         || null;
+    const addReport = document.getElementById("add-report");
+    addReport.hidden = !selectedPosition || !workspaceEditing || isLayoutEditingBlocked();
+    addReport.onclick = () => openEmployeeForm(null, "team", selectedPosition);
     const displayPositionId = selectedPosition
         ? currentChartRenderContext?.realToDisplayId.get(selectedPosition.id) ?? selectedPosition.id
         : null;
@@ -4942,7 +5205,51 @@ function showEmployeeDetails(id, selectedPositionId = null) {
         });
     }
 
-    lucide.createIcons();
+    refreshDisplayModeIcons();
+}
+
+function changeHiddenPeople(change) {
+    if (isPresentationMode) return false;
+    try {
+        change();
+    } catch (error) {
+        showNotification("บันทึกการซ่อนไม่สำเร็จ กรุณาตรวจการอนุญาตจัดเก็บข้อมูลของเบราว์เซอร์", "error");
+        return false;
+    }
+    clearConnectionRouteEditing();
+    renderAll();
+    fitToScreen();
+    renderHiddenPeopleList();
+    return true;
+}
+
+function renderHiddenPeopleList() {
+    const keys = ChartVisibility.keys(selectedDept, chartMode);
+    const scopeName = isOverallView() ? "Overall View" : isOperationView() ? "OPERATION" : selectedDept;
+    document.getElementById("hidden-people-scope").textContent = `${scopeName} · ${chartMode === "future" ? "Future" : "Current"} · ${keys.length} คนที่ซ่อน`;
+    const list = document.getElementById("hidden-people-list");
+    list.replaceChildren();
+    if (!keys.length) list.textContent = "ไม่มีพนักงานที่ซ่อนในมุมมองนี้";
+    keys.forEach(key => {
+        const person = employees.find(employee => ChartVisibility.personKey(employee) === key);
+        const row = document.createElement("div");
+        row.className = "hidden-person-row";
+        const name = document.createElement("span");
+        name.textContent = person?.name || "พนักงานที่ไม่อยู่ในรายการปัจจุบัน";
+        const restore = document.createElement("button");
+        restore.type = "button";
+        restore.className = "btn btn-secondary";
+        restore.textContent = "ยกเลิกซ่อน";
+        restore.setAttribute("aria-label", `ยกเลิกซ่อน ${name.textContent}`);
+        restore.onclick = () => {
+            if (changeHiddenPeople(() => ChartVisibility.restore(key, selectedDept, chartMode))) {
+                document.getElementById("close-hidden-people").focus();
+            }
+        };
+        row.append(name, restore);
+        list.append(row);
+    });
+    document.getElementById("restore-all-hidden-people").disabled = keys.length === 0;
 }
 
 function closeDetailDrawer() {
@@ -5015,7 +5322,7 @@ function openPositionLifecycleDrawer(positionId, options = {}) {
     const manager = position.managerId !== null
         ? positions.find(candidate => candidate.id === position.managerId)
         : null;
-    const isViewer = document.body.classList.contains("role-viewer");
+    const isViewer = !workspaceEditing || document.body.classList.contains("role-viewer");
     const structuralActionsAllowed = source === "position-management"
         || chartStructuralActionsAllowed();
 
@@ -5101,7 +5408,7 @@ function preparePositionClosure() {
 }
 
 async function savePositionLifecycle() {
-    if (document.body.classList.contains("role-viewer")) return;
+    if (!workspaceEditing || isPresentationMode || !requireEditorAction()) return;
 
     const positionId = parseInt(document.getElementById("position-lifecycle-id").value, 10);
     const position = positions.find(candidate => candidate.id === positionId);
@@ -5111,23 +5418,19 @@ async function savePositionLifecycle() {
     const effectiveDate = PositionLifecycle.normalizeDate(document.getElementById("position-lifecycle-date").value);
     const statusReason = document.getElementById("position-lifecycle-reason").value.trim();
 
-    if (status === "closed") {
-        const todayKey = PositionLifecycle.getTodayKey();
-        if (!effectiveDate || effectiveDate <= todayKey) {
-            position.employeeId = null;
-        }
-    }
     if (status !== "active" && !effectiveDate) {
         showNotification("Choose an effective date for this lifecycle change", "error");
         document.getElementById("position-lifecycle-date").focus();
         return;
     }
 
-    position.status = status;
-    position.effectiveDate = status === "active" ? "" : effectiveDate;
-    position.statusReason = statusReason;
+    const updated = { ...position };
+    if (status === "closed" && effectiveDate <= PositionLifecycle.getTodayKey()) updated.employeeId = null;
+    updated.status = status;
+    updated.effectiveDate = status === "active" ? "" : effectiveDate;
+    updated.statusReason = statusReason;
 
-    const saved = await savePositions();
+    const saved = await savePositions(positions.map(item => item === position ? updated : item));
     if (!saved) return;
 
     closePositionLifecycleDrawer();
@@ -5160,8 +5463,170 @@ function applySelectedPersonProfile() {
     setPhotoPreview(profile.photoUrl || "", profile.name || "");
 }
 
-function openEmployeeForm(editId = null) {
-    if (!requireEditorAction()) return false;
+function configurePlacement(mode, manager) {
+    const field = id => document.getElementById(id);
+    const managerInput = field("placement-manager");
+    const seat = field("placement-seat");
+    const person = field("placement-person");
+    const role = field("form-role");
+    const department = field("form-department");
+    const editing = mode === "edit";
+    field("placement-fields").hidden = editing;
+    field("placement-error").textContent = "";
+    field("form-person-link").closest(".form-row").hidden = !editing;
+    field("employee-form").querySelector(".position-hierarchy-note").parentElement.hidden = !editing;
+    field("btn-submit-form").textContent = "บันทึก";
+    field("modal-title").textContent = {
+        edit: "แก้ไขพนักงาน", employee: "เพิ่มพนักงาน", team: "เพิ่มลูกทีม",
+        vacant: "สร้างตำแหน่งว่าง", position: "เพิ่มตำแหน่ง", assign: "มอบหมายให้พนักงานเดิม"
+    }[mode];
+    role.readOnly = department.readOnly = false;
+    function updatePerson() {
+        const showProfile = editing || person.value === "new";
+        field("form-email").disabled = !showProfile;
+        for (const id of ["btn-photo-trigger", "form-name", "form-email", "form-bio"]) {
+            field(id).closest(".form-row").hidden = !showProfile;
+        }
+        field("form-name").required = showProfile;
+    }
+    person.onchange = updatePerson;
+    person.required = !editing && mode === "assign";
+    if (editing) {
+        updatePerson();
+        return;
+    }
+    person.replaceChildren();
+    if (mode === "assign") person.add(new Option("เลือกพนักงาน", ""));
+    if (["vacant", "position"].includes(mode)) person.add(new Option("ยังไม่ระบุผู้ดำรงตำแหน่ง", "vacant"));
+    if (!["assign", "vacant"].includes(mode)) person.add(new Option("พนักงานใหม่", "new"));
+    if (mode !== "vacant") {
+        for (const emp of getUniquePersonProfiles()) {
+            person.add(new Option(emp.name + " · " + emp.department + " #" + emp.id, emp.id));
+        }
+    }
+    field("placement-person-row").hidden = mode === "vacant";
+    updatePerson();
+    const available = getChartModePositions().filter(p => p.status !== "closed");
+    const managerIds = new Set(available.map(p => p.id));
+    managerInput.replaceChildren(new Option("ระดับบนสุด", ""));
+    for (const p of available) managerInput.add(new Option(getPositionOptionLabel(p), p.id));
+    managerInput.value = manager ? String(manager.id) : "";
+    const defaultDept = isOverallView() || isOperationView() ? "" : selectedDept;
+    function updateSeat() {
+        const vacancy = available.find(p => String(p.id) === seat.value);
+        const parent = available.find(p => String(p.id) === managerInput.value);
+        const wasVacancy = role.readOnly;
+        role.readOnly = department.readOnly = Boolean(vacancy);
+        if (vacancy || wasVacancy) role.value = vacancy?.title || "";
+        department.value = vacancy?.department || parent?.department || defaultDept;
+        if (vacancy) managerInput.value = String(vacancy.managerId ?? "");
+    }
+    function listSeats() {
+        seat.replaceChildren(new Option("สร้างตำแหน่งใหม่", ""));
+        const onlyNew = ["position", "vacant"].includes(mode);
+        seat.parentElement.hidden = onlyNew;
+        if (!onlyNew) {
+            for (const p of available) {
+                if (p.employeeId != null || (p.managerId != null && !managerIds.has(p.managerId))) continue;
+                if (managerInput.value && String(p.managerId) !== managerInput.value) continue;
+                seat.add(new Option(getPositionOptionLabel(p), p.id));
+            }
+        }
+        updateSeat();
+    }
+    seat.onchange = updateSeat;
+    managerInput.onchange = listSeats;
+    listSeats();
+}
+
+async function submitPlacement(fields) {
+    const form = document.getElementById("employee-form");
+    if (form.inert || isLayoutEditingBlocked() || isPresentationMode) return;
+    const error = document.getElementById("placement-error");
+    const person = document.getElementById("placement-person");
+    const managerId = Number(document.getElementById("placement-manager").value) || null;
+    const seatId = Number(document.getElementById("placement-seat").value) || null;
+    const vacancy = positions.find(p => p.id === seatId);
+    let employeeId = Number(person.value) || null;
+    if (!fields.role || !fields.department || (person.value === "new" && !fields.name)) {
+        error.textContent = "กรุณากรอกข้อมูลที่จำเป็น";
+        return;
+    }
+    if (seatId && (!vacancy || vacancy.employeeId != null || vacancy.managerId !== managerId || vacancy.status === "closed")) {
+        error.textContent = "ตำแหน่งไม่ว่างแล้ว กรุณาเลือกใหม่";
+        return;
+    }
+    if (managerId && !positions.some(p => p.id === managerId && p.status !== "closed")) {
+        error.textContent = "กรุณาเลือกผู้บังคับบัญชาใหม่";
+        return;
+    }
+    if (!["new", "vacant"].includes(person.value) && !employees.some(e => e.id === employeeId)) {
+        error.textContent = "กรุณาเลือกพนักงาน";
+        return;
+    }
+    error.textContent = "";
+    form.inert = true;
+    try {
+        if (person.value === "new") {
+            const previous = employees;
+            const added = EmployeeDirectory.addManualEmployee(employees, positions, {
+                ...fields, avatarColor: getDeptColor(fields.department)
+            });
+            employees = added.employees;
+            if (!await saveData()) {
+                employees = previous;
+                saveLocalBackup();
+                error.textContent = "บันทึกพนักงานไม่สำเร็จ กรุณาลองใหม่";
+                return;
+            }
+            employeeId = added.employee.id;
+            person.add(new Option(fields.name + " #" + employeeId, employeeId));
+            person.value = String(employeeId);
+            person.onchange();
+        }
+        const id = seatId || getNextPositionId();
+        const next = vacancy
+            ? positions.map(p => p.id === id ? { ...p, employeeId } : p)
+            : [...positions, {
+                id, employeeId, managerId, title: fields.role, department: fields.department,
+                layoutStyle: "horizontal", status: "active", notes: "",
+                ...getAutoPositionForPosition(managerId)
+            }];
+        if (!await savePositions(next)) {
+            error.textContent = employeeId
+                ? "มีข้อมูลพนักงานแล้ว แต่ยังไม่บันทึกตำแหน่ง กดบันทึกเพื่อลองใหม่"
+                : "บันทึกตำแหน่งไม่สำเร็จ กรุณาลองใหม่";
+            return;
+        }
+        form.inert = false;
+        closeFormModal();
+        closeDetailDrawer();
+        closeEmployeeManagementModal();
+        if (!getChartDisplayPositions().some(p => p.id === id)) setSelectedDepartment("All");
+        renderAll();
+        expandPathToEmployee(employeeId, id);
+        renderAll();
+        const displayId = currentChartRenderContext?.realToDisplayId.get(id) ?? id;
+        const card = document.querySelector('.node-card[data-id="' + displayId + '"]');
+        if (card) {
+            const box = getCanvasLocalRect(card);
+            const scale = Math.max(0.7, currentScale);
+            setCanvasZoom(scale, viewport.clientWidth / 2 - (box.x + box.width / 2) * scale,
+                viewport.clientHeight / 2 - (box.y + box.height / 2) * scale);
+            card.classList.add("selected-focus");
+        }
+        showNotification("บันทึกตำแหน่งแล้ว", "success");
+    } finally {
+        form.inert = false;
+    }
+}
+
+function openEmployeeForm(editId = null, mode = "employee", manager = null) {
+    if (!editId && isLayoutLocked) {
+        showNotification("โปรดปลดล็อกผังในเมนูเพิ่มเติมก่อนเพิ่มตำแหน่ง", "error");
+        return false;
+    }
+    if (!workspaceEditing || !requireEditorAction()) return false;
     if (document.body.classList.contains("role-viewer")) return false;
 
     const modal = document.getElementById("form-modal");
@@ -5195,31 +5660,8 @@ function openEmployeeForm(editId = null) {
             document.getElementById("form-bio").value = emp.bio || "";
             
         }
-    } else {
-        title.innerText = "Add New Employee";
     }
-    
-    /*
-        managerDatalist.innerHTML += `<option value="${escapeHTML(mgr.name)} (${escapeHTML(mgr.role)} • ${escapeHTML(mgr.department)})">`;
-    */
-
-    /* if (editId) {
-        const emp = employees.find(e => e.id === editId);
-        if (emp && emp.managerId) {
-            const mgr = employees.find(e => e.id === emp.managerId);
-            if (mgr) {
-                managerInput.value = `${mgr.name} (${mgr.role} • ${mgr.department})`;
-            } else {
-                managerInput.value = "";
-            }
-        } else {
-            managerInput.value = "";
-        }
-    } else {
-        managerInput.value = "";
-    }
-    
-    */
+    configurePlacement(editId ? "edit" : mode, manager);
 
     // Populate Department Suggestions Datalist
     const deptList = document.getElementById("department-list");
@@ -5228,10 +5670,17 @@ function openEmployeeForm(editId = null) {
     
     overlay.classList.add("active");
     modal.classList.add("active");
+    modal.inert = false;
+    modal.querySelector(".modal-body").scrollTop = 0;
+    const initial = editId || mode === "team" || mode === "employee" ? "form-name"
+        : mode === "assign" ? "placement-person" : "form-role";
+    document.getElementById(initial).focus({ preventScroll: true });
     return true;
 }
 
 function closeFormModal() {
+    if (document.getElementById("employee-form").inert) return;
+    document.getElementById("form-modal").inert = true;
     document.getElementById("form-modal-overlay").classList.remove("active");
     document.getElementById("form-modal").classList.remove("active");
 }
@@ -5440,7 +5889,7 @@ function openPositionsModal() {
     if (filterInput) filterInput.value = "";
     renderPositionsList();
     resetPositionForm(editId);
-    lucide.createIcons();
+    refreshDisplayModeIcons();
 }
 
 function closePositionsModal() {
@@ -5453,7 +5902,7 @@ function openEmployeeManagementModal() {
     document.getElementById("employee-management-modal").classList.add("active");
     document.getElementById("employee-search").value = "";
     renderEmployeeList();
-    lucide.createIcons();
+    refreshDisplayModeIcons();
 }
 
 function closeEmployeeManagementModal() {
@@ -5964,7 +6413,7 @@ async function handleSplitPositionSubmit() {
 }
 
 function renderVacancyReport() {
-    const summary = EmployeeDirectory.getStaffingSummary(employees, positions);
+    const summary = getVisibleStaffing();
     const title = document.getElementById("vacancy-report-title");
     const list = document.getElementById("vacancy-report-list");
     title.innerText = `Vacant positions (${summary.vacantCount})`;
@@ -5997,7 +6446,7 @@ function closeVacancyReportModal() {
 }
 
 function getActingPositions() {
-    return positions.filter(position => isActingPosition(position));
+    return getVisibleStaffing().actingPositions;
 }
 
 function renderActingReport() {
@@ -6089,7 +6538,12 @@ function renderEmployeeList(query = "") {
     }).join("");
 
     list.querySelectorAll(".employee-row").forEach(row => {
-        row.addEventListener("click", () => openEmployeeForm(parseInt(row.dataset.employeeId, 10)));
+        row.addEventListener("click", () => {
+            const id = Number(row.dataset.employeeId);
+            if (workspaceEditing) return openEmployeeForm(id);
+            closeEmployeeManagementModal();
+            showEmployeeDetails(id);
+        });
     });
     list.querySelectorAll(".employee-row-delete").forEach(button => {
         button.addEventListener("click", event => {
@@ -6216,6 +6670,8 @@ async function setOperationRootPosition(positionId) {
 async function handlePositionFormSubmit(e) {
     e.preventDefault();
     if (!requireEditorAction()) return false;
+    const form = document.getElementById("position-form");
+    if (!workspaceEditing || isPresentationMode || form.inert) return false;
 
     const idVal = document.getElementById("form-position-id").value;
     const title = document.getElementById("form-position-title").value.trim();
@@ -6281,14 +6737,15 @@ async function handlePositionFormSubmit(e) {
 
     const savedPositionId = currentId || getNextPositionId();
 
+    const next = positions.map(position => ({ ...position }));
     if (currentId) {
-        const index = positions.findIndex(position => position.id === currentId);
+        const index = next.findIndex(position => position.id === currentId);
         if (index === -1) return;
 
-        const oldManagerId = positions[index].managerId;
+        const oldManagerId = next[index].managerId;
         const managerChanged = oldManagerId !== managerId;
-        positions[index] = {
-            ...positions[index],
+        next[index] = {
+            ...next[index],
             title,
             department,
             managerId,
@@ -6302,24 +6759,23 @@ async function handlePositionFormSubmit(e) {
 
         if (managerChanged) {
             const autoPos = getAutoPositionForPosition(managerId, currentId);
-            const dx = autoPos.x - (positions[index].x || 0);
-            const dy = autoPos.y - (positions[index].y || 0);
-            positions[index].x = autoPos.x;
-            positions[index].y = autoPos.y;
+            const dx = autoPos.x - (next[index].x || 0);
+            const dy = autoPos.y - (next[index].y || 0);
+            next[index].x = autoPos.x;
+            next[index].y = autoPos.y;
 
             getDescendantPositionIds(currentId).forEach(descId => {
-                const descIndex = positions.findIndex(position => position.id === descId);
+                const descIndex = next.findIndex(position => position.id === descId);
                 if (descIndex > -1) {
-                    positions[descIndex].x = (positions[descIndex].x || 0) + dx;
-                    positions[descIndex].y = (positions[descIndex].y || 0) + dy;
+                    next[descIndex].x = (next[descIndex].x || 0) + dx;
+                    next[descIndex].y = (next[descIndex].y || 0) + dy;
                 }
             });
         }
 
-        showNotification(`Updated position: ${title}`, "success");
     } else {
         const autoPos = getAutoPositionForPosition(managerId);
-        positions.push({
+        next.push({
             id: savedPositionId,
             title,
             department,
@@ -6333,10 +6789,15 @@ async function handlePositionFormSubmit(e) {
             y: autoPos.y,
             notes
         });
-        showNotification(`Added position: ${title}`, "success");
     }
 
-    await savePositions();
+    form.inert = true;
+    try {
+        if (!await savePositions(next)) return false;
+    } finally {
+        form.inert = false;
+    }
+    showNotification(`${currentId ? "Updated" : "Added"} position: ${title}`, "success");
     renderAll();
     renderPositionsList();
     resetPositionForm();
@@ -6351,17 +6812,11 @@ async function deletePosition(id) {
         return;
     }
 
-    const parentManagerId = positionToDelete.managerId;
-    positions.forEach(position => {
-        if (position.managerId === id) {
-            position.managerId = parentManagerId;
-        }
-    });
-
-    positions = positions.filter(position => position.id !== id);
+    const next = positions.filter(position => position.id !== id).map(position =>
+        position.managerId === id ? { ...position, managerId: positionToDelete.managerId } : position
+    );
+    if (!await savePositions(next)) return false;
     removeCollapsedPositionId(id);
-
-    await savePositions();
     await savePreferences();
     renderAll();
     renderPositionsList();
@@ -6417,99 +6872,43 @@ async function handleFormSubmit(e) {
     const phone = document.getElementById("form-phone").value.trim();
     const bio = document.getElementById("form-bio").value.trim();
     const photoUrl = document.getElementById("form-photo-data").value;
-    /* if (false) {
-        // Try to find a manager that matches the input string
-        const matchedMgr = employees.find(mgr => {
-            const optionText = `${mgr.name} (${mgr.role} • ${mgr.department})`;
-            return optionText === managerInputVal || mgr.name === managerInputVal;
-        });
-        if (matchedMgr) {
-            managerId = matchedMgr.id;
-            
-            // Check for cyclical relationship
-            if (idVal) {
-                const currentId = parseInt(idVal);
-                if (managerId === currentId) {
-                    showNotification("ไม่สามารถตั้งตัวเองเป็นผู้จัดการได้", "error");
-                    return;
-                }
-                const descendantIds = getDescendantIds(currentId);
-                if (descendantIds.includes(managerId)) {
-                    showNotification("ไม่สามารถเลือกผู้ใต้บังคับบัญชาเป็นผู้จัดการได้ (สายงานเป็นวงกลม)", "error");
-                    return;
-                }
-            }
-        } else {
-            showNotification("ชื่อผู้จัดการไม่ถูกต้องหรือไม่มีในระบบ", "error");
-            return;
-        }
-    }
-    */
-
-    if (!name || !role || !department) {
-        showNotification("Please fill in all required fields", "error");
+    if (!idVal) return submitPlacement({ name, role, department, email, phone, bio, photoUrl });
+    const form = document.getElementById("employee-form");
+    const error = document.getElementById("placement-error");
+    if (!workspaceEditing || form.inert || isPresentationMode) return;
+    const id = Number(idVal);
+    const employee = employees.find(item => item.id === id);
+    if (!employee || !name || !role || !department) {
+        error.textContent = employee ? "กรุณากรอกข้อมูลที่จำเป็น" : "ไม่พบพนักงาน กรุณาเปิดรายการใหม่";
         return;
     }
-    
-    if (idVal) {
-        // Edit mode
-        const id = parseInt(idVal);
-        const empIndex = employees.findIndex(e => e.id === id);
-        if (empIndex > -1) {
-            const currentPersonId = employees[empIndex].personId || createPersonId(employees[empIndex].name, id);
-            const nextPersonId = selectedPersonProfile?.personId || document.getElementById("form-person-id").value || currentPersonId;
-            
-            // Update fields
-            employees[empIndex].personId = nextPersonId;
-            employees[empIndex].role = role;
-            employees[empIndex].department = department;
-            employees[empIndex].name = name;
-            employees[empIndex].email = email;
-            employees[empIndex].phone = phone;
-            employees[empIndex].bio = bio;
-            employees[empIndex].photoUrl = photoUrl;
-            
-            // Department color update check (if changed, keep or randomize)
-            if (employees[empIndex].department.toLowerCase() !== department.toLowerCase()) {
-                employees[empIndex].avatarColor = getDeptColor(department);
-            }
-            
-            syncPersonProfile(nextPersonId, { name, email, phone, bio, photoUrl });
-            showNotification(`Updated profile for ${name}`, "success");
-        }
-    } else {
-        // Add Mode
-        const addResult = EmployeeDirectory.addManualEmployee(employees, positions, {
-            name,
-            role,
-            department,
-            email,
-            phone,
-            bio,
-            photoUrl,
-            avatarColor: getDeptColor(department)
-        });
-        const newEmployee = addResult.employee;
-        const personId = selectedPersonProfile?.personId || document.getElementById("form-person-id").value || newEmployee.personId;
-        newEmployee.personId = personId;
-        employees = addResult.employees;
 
-        syncPersonProfile(personId, { name, email, phone, bio, photoUrl });
-        showNotification(`Added ${name} to organization`, "success");
+    const previous = employees;
+    const personId = selectedPersonProfile?.personId || document.getElementById("form-person-id").value
+        || employee.personId || createPersonId(employee.name, id);
+    const avatarColor = employee.department === department ? employee.avatarColor : getDeptColor(department);
+    employees = employees.map(item => {
+        if (item.id === id) return { ...item, personId, role, department, avatarColor };
+        return item.personId === personId ? { ...item } : item;
+    });
+    syncPersonProfile(personId, { name, email, phone, bio, photoUrl });
+    error.textContent = "";
+    form.inert = true;
+    try {
+        if (!await saveData()) {
+            employees = previous;
+            saveLocalBackup();
+            error.textContent = "บันทึกไม่สำเร็จ ข้อมูลเดิมยังอยู่ กรุณาลองใหม่";
+            return;
+        }
+    } finally {
+        form.inert = false;
     }
-    
-    await saveData();
     closeFormModal();
-    renderAll();
-    
-    // Close details drawer if it was open (to refresh data)
     closeDetailDrawer();
-    
-    // Select newly added/edited employee
-    const targetId = idVal ? parseInt(idVal) : employees[employees.length - 1].id;
-    setTimeout(() => {
-        focusAndHighlightEmployee(targetId);
-    }, 100);
+    closeEmployeeManagementModal();
+    showNotification(`Updated profile for ${name}`, "success");
+    focusAndHighlightEmployee(id);
 }
 
 async function deleteEmployee(id) {
@@ -6682,7 +7081,7 @@ function showNotification(message, type = "info") {
     `;
     
     container.appendChild(toast);
-    lucide.createIcons();
+    refreshDisplayModeIcons();
     
     // Animating slide-in
     setTimeout(() => {
@@ -6700,8 +7099,6 @@ function showNotification(message, type = "info") {
 
 // Drag and Drop Global State & Handlers
 let draggedId = null;
-let dropDraggedId = null;
-let dropTargetId = null;
 
 let activeDragCard = null;
 let dragGrabOffsetX = 0;
@@ -6710,7 +7107,7 @@ let dragStartClientX = 0;
 let dragStartClientY = 0;
 let dragPointerCaptured = false;
 let cardDragMoved = false;
-let suppressCardClickId = null;
+let dragPointerId = null;
 let draggedPositionIds = [];
 let dragStartCoordinates = new Map();
 let suppressedCombineDropTargetIds = new Set();
@@ -6897,16 +7294,16 @@ function getAlignmentCandidateBounds(position) {
 }
 
 function handleCardDragStart(e) {
-    if (!requireEditorAction()) return;
     if (isLayoutEditingBlocked()) return;
-    if (e.button !== 0) return;
+    if (!requireEditorAction()) return;
+    if (activeDragCard || !e.isPrimary || e.button !== 0 || isPresentationMode) return;
     if (e.target.closest(".node-toggle-btn") || e.target.closest("input") || e.target.closest("a")) return;
     
     const card = e.currentTarget;
-    draggedId = parseInt(card.dataset.id);
-    
-    const position = positions.find(position => position.id === draggedId);
+    const id = Number(card.dataset.id);
+    const position = positions.find(position => position.id === id);
     if (!position) return;
+    draggedId = id;
 
     const groupedOverviewDragPositionIds = isOverallView()
         ? OverviewGroupConsumer.getGroupedDragPositionIds(positions, currentChartRenderContext, draggedId)
@@ -6936,7 +7333,8 @@ function handleCardDragStart(e) {
     }
 
     activeDragCard = card;
-    card.classList.add("dragging");
+    dragPointerId = e.pointerId;
+    card.addEventListener("lostpointercapture", handleCardDragEnd);
     clearAlignmentGuides();
 
     const rootStart = dragStartCoordinates.get(draggedId);
@@ -6946,11 +7344,6 @@ function handleCardDragStart(e) {
     cardDragMoved = false;
     dragGrabOffsetX = (e.clientX / currentScale) - rootStart.x;
     dragGrabOffsetY = (e.clientY / currentScale) - rootStart.y;
-    if (chartStructuralActionsAllowed()) {
-        renderCombineDropZones(position);
-        captureStartingCombineDropTargets(card);
-    }
-
     window.addEventListener("pointermove", handleCardDragMove);
     window.addEventListener("pointerup", handleCardDragEnd);
     window.addEventListener("pointercancel", handleCardDragEnd);
@@ -6958,12 +7351,18 @@ function handleCardDragStart(e) {
 
 function handleCardDragMove(e) {
     if (isLayoutEditingBlocked()) return;
-    if (!activeDragCard || draggedId === null) return;
+    if (!activeDragCard || e.pointerId !== dragPointerId || !activeDragCard.isConnected || isPresentationMode) return;
 
     if (!cardDragMoved) {
         const distance = Math.hypot(e.clientX - dragStartClientX, e.clientY - dragStartClientY);
         if (distance < 8) return;
         cardDragMoved = true;
+        suppressChartClick = true;
+        activeDragCard.classList.add("dragging");
+        if (chartStructuralActionsAllowed()) {
+            renderCombineDropZones(positions.find(position => position.id === draggedId));
+            captureStartingCombineDropTargets(activeDragCard);
+        }
     }
 
     if (!dragPointerCaptured) {
@@ -7050,65 +7449,48 @@ function handleCardDragMove(e) {
         });
     }
 
-    if (currentDropTargetId !== null) {
-        dragDropCombineTargetId = currentDropTargetId;
-    } else {
-        dragDropCombineTargetId = null;
-    }
+    dragDropCombineTargetId = currentDropTargetId;
 
     requestConnectionDraw();
 }
 
 function handleCardDragEnd(e) {
+    if (!activeDragCard || e.pointerId !== dragPointerId) return;
+    if (e.type === "lostpointercapture" && e.target !== activeDragCard) return;
     window.removeEventListener("pointermove", handleCardDragMove);
     window.removeEventListener("pointerup", handleCardDragEnd);
     window.removeEventListener("pointercancel", handleCardDragEnd);
-    
+    activeDragCard.removeEventListener("lostpointercapture", handleCardDragEnd);
+    if (dragPointerCaptured) {
+        try { activeDragCard.releasePointerCapture(dragPointerId); } catch {}
+    }
+    activeDragCard.classList.remove("dragging");
+
+    const commit = cardDragMoved && e.type === "pointerup" && activeDragCard.isConnected
+        && !isLayoutEditingBlocked() && !isPresentationMode;
     const combineTargetId = dragDropCombineTargetId;
-    dragDropCombineTargetId = null;
-    clearCombineDropZones();
-
-    if (combineTargetId !== null
-        && chartStructuralActionsAllowed()
-        && draggedId !== null
-        && combineTargetId !== draggedId) {
-        const targetPos = positions.find(p => p.id === combineTargetId);
-        const draggedPos = positions.find(p => p.id === draggedId);
-        const emp = draggedPos ? getAssignedEmployee(draggedPos) : null;
-
-        if (targetPos && draggedPos && emp) {
-            if (dragPointerCaptured) {
-                try {
-                    activeDragCard.releasePointerCapture(e.pointerId);
-                } catch (err) {}
-            }
-            if (activeDragCard) activeDragCard.classList.remove("dragging");
-            activeDragCard = null;
-            draggedPositionIds = [];
-            dragStartCoordinates.clear();
-            clearAlignmentGuides();
-            clearCombineDropZones();
-            draggedId = null;
-            dragStartClientX = 0;
-            dragStartClientY = 0;
-            dragPointerCaptured = false;
-            cardDragMoved = false;
-
-            openCombinePositionsModal(emp.id, [combineTargetId, draggedPos.id]);
-            return;
-        }
+    const sourceId = draggedId;
+    let combineEmployee = null;
+    if (commit && combineTargetId !== null && chartStructuralActionsAllowed()
+        && combineTargetId !== sourceId && positions.some(p => p.id === combineTargetId)) {
+        combineEmployee = getAssignedEmployee(positions.find(p => p.id === sourceId));
     }
 
-    const shouldPersist = !isLayoutEditingBlocked() && Boolean(activeDragCard && draggedId !== null && cardDragMoved);
-    if (activeDragCard && draggedId !== null) {
-        if (shouldPersist) {
-            suppressCardClickId = draggedId;
-        }
+    if (cardDragMoved && activeDragCard.isConnected) {
         draggedPositionIds.forEach(positionId => {
-            if (!shouldPersist) return;
             const movedPosition = positions.find(p => p.id === positionId);
-            if (!movedPosition || !dragStartCoordinates.has(positionId)) return;
-
+            const start = dragStartCoordinates.get(positionId);
+            if (!movedPosition || !start) return;
+            if (!commit || combineEmployee) {
+                movedPosition.renderX = start.x;
+                movedPosition.renderY = start.y;
+                const card = document.querySelector(`.node-card.absolute-card[data-id="${positionId}"]`);
+                if (card) {
+                    card.style.left = `${start.x}px`;
+                    card.style.top = `${start.y}px`;
+                }
+                return;
+            }
             const renderedCoordinates = getRenderedPositionCoordinates(movedPosition);
             if (isOverallView()) {
                 movedPosition.x = renderedCoordinates.x;
@@ -7123,27 +7505,21 @@ function handleCardDragEnd(e) {
                 movedPosition.manualLayouts = manualLayouts;
             }
         });
-        if (dragPointerCaptured) {
-            try {
-                activeDragCard.releasePointerCapture(e.pointerId);
-            } catch (err) {}
-        }
-        activeDragCard.classList.remove("dragging");
-        activeDragCard = null;
+        if (!commit || combineEmployee) requestConnectionDraw();
     }
-    
+    activeDragCard = null;
+    dragDropCombineTargetId = null;
     draggedPositionIds = [];
     dragStartCoordinates.clear();
     clearAlignmentGuides();
     clearCombineDropZones();
     draggedId = null;
-    dragStartClientX = 0;
-    dragStartClientY = 0;
+    dragPointerId = null;
     dragPointerCaptured = false;
     cardDragMoved = false;
-    if (shouldPersist) {
-        latestPositionsSavePromise = savePositions();
-    }
+
+    if (combineEmployee) openCombinePositionsModal(combineEmployee.id, [combineTargetId, sourceId]);
+    else if (commit) latestPositionsSavePromise = savePositions();
 }
 
 async function restoreSavedLayout() {
@@ -7235,12 +7611,14 @@ function getAnnotationDimension(annotation, property, fallback, min, max) {
     return getAnnotationNumber(annotation, property, fallback, min, max);
 }
 
-function getAnnotationFillColor(color) {
+function getAnnotationFillColor(color, opacity = 8) {
     const normalized = normalizeAnnotationColor(color);
     const red = parseInt(normalized.slice(1, 3), 16);
     const green = parseInt(normalized.slice(3, 5), 16);
     const blue = parseInt(normalized.slice(5, 7), 16);
-    return `rgba(${red}, ${green}, ${blue}, 0.08)`;
+    const value = Number(opacity ?? 8);
+    const alpha = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) / 100 : 0.08;
+    return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
 }
 
 function getSelectedAnnotation() {
@@ -7256,6 +7634,10 @@ function selectAnnotation(id) {
 }
 
 function updateAnnotationStyleControls() {
+    const borderInput = document.getElementById("annotation-border-opacity");
+    const borderOutput = document.getElementById("annotation-border-opacity-value");
+    const opacityInput = document.getElementById("annotation-opacity");
+    const opacityOutput = document.getElementById("annotation-opacity-value");
     const controls = document.getElementById("annotation-style-controls");
     const colorInput = document.getElementById("annotation-color-picker");
     const fontSizeInput = document.getElementById("annotation-font-size");
@@ -7264,8 +7646,21 @@ function updateAnnotationStyleControls() {
     const selected = getSelectedAnnotation();
     const hasSelection = Boolean(selected);
     const editingBlocked = isLayoutEditingBlocked();
+    if (borderInput) {
+        borderInput.disabled = !selected || selected.type !== "frame" || editingBlocked;
+        borderInput.value = getAnnotationNumber({ borderOpacity: selected?.borderOpacity ?? 100 }, "borderOpacity", 100, 0, 100);
+        if (borderOutput) borderOutput.textContent = `${borderInput.value}%`;
+    }
+    if (opacityInput) {
+        opacityInput.disabled = !selected || selected.type !== "frame" || editingBlocked;
+        opacityInput.value = getAnnotationNumber({ fillOpacity: selected?.fillOpacity ?? 8 }, "fillOpacity", 8, 0, 100);
+        if (opacityOutput) opacityOutput.textContent = `${opacityInput.value}%`;
+    }
 
-    if (controls) controls.classList.toggle("has-selection", hasSelection);
+    if (controls) {
+        controls.classList.toggle("has-selection", hasSelection);
+        controls.dataset.annotationType = selected?.type || "";
+    }
     if (colorInput) {
         colorInput.disabled = !hasSelection || editingBlocked;
         colorInput.value = selected ? getAnnotationColor(selected) : ANNOTATION_DEFAULT_COLOR;
@@ -7295,6 +7690,14 @@ function applySelectedAnnotationStyle(changes) {
     if (!annotation) return;
 
     const nextChanges = {};
+    if (Object.prototype.hasOwnProperty.call(changes, "borderOpacity") && annotation.type === "frame") {
+        const value = Number(changes.borderOpacity);
+        if (Number.isFinite(value)) nextChanges.borderOpacity = Math.min(100, Math.max(0, Math.round(value)));
+    }
+    if (Object.prototype.hasOwnProperty.call(changes, "fillOpacity") && annotation.type === "frame") {
+        const value = Number(changes.fillOpacity);
+        if (Number.isFinite(value)) nextChanges.fillOpacity = Math.min(100, Math.max(0, Math.round(value)));
+    }
     if (Object.prototype.hasOwnProperty.call(changes, "color")) {
         nextChanges.color = normalizeAnnotationColor(changes.color);
     }
@@ -7359,27 +7762,42 @@ async function saveAnnotations() {
         restoreConfirmedMutationState("annotations");
         return false;
     }
-    setSyncStatus("saving");
-    try {
-        localStorage.setItem("hr_org_annotations", JSON.stringify(annotations));
-    } catch (error) {
-        console.warn("Failed to write annotations to localStorage:", error);
+    // The endpoint replaces the complete list. Keep rapid edits in gesture order.
+    const snapshot = cloneMutationState(annotations);
+    const sequence = ++annotationSaveSequence;
+    writeMutationBackup("annotations", snapshot);
+    const run = () => persistAnnotations(snapshot, sequence);
+    const save = annotationSaveQueue.then(run, run);
+    annotationSaveQueue = save.catch(() => false);
+    return save;
+}
+
+let annotationSaveQueue = Promise.resolve(true);
+let annotationSaveSequence = 0;
+
+async function persistAnnotations(snapshot, sequence) {
+    if (!requireEditorAction({ notify: false })) {
+        restoreConfirmedMutationState("annotations");
+        return false;
     }
+    setSyncStatus("saving");
     let response = null;
     try {
         response = await authenticatedFetch(ANNOTATIONS_API_URL, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(annotations)
+            body: JSON.stringify(snapshot)
         });
-        if (!response.ok) {
-            throw new Error(`Server responded with ${response.status}`);
-        }
-        confirmMutationState("annotations");
+        if (!response.ok) throw new Error(`Server responded with ${response.status}`);
+        recordConfirmedMutationState("annotations", snapshot);
         setSyncStatus("success");
         return true;
     } catch (err) {
-        restoreRejectedMutation("annotations", response);
+        if (sequence === annotationSaveSequence) {
+            if (!restoreRejectedMutation("annotations", response)) {
+                showNotification("บันทึกข้อความหรือกรอบไม่สำเร็จ โปรดตรวจสอบการเชื่อมต่อก่อนแก้ไขต่อ", "error");
+            }
+        }
         console.error("Failed to save annotations to database", err);
         setSyncStatus("error");
         return false;
@@ -7441,6 +7859,7 @@ function updateAnnotationToolbarButtons() {
     if (btnToggleLock) {
         btnToggleLock.disabled = editingBlocked || !selected;
         btnToggleLock.title = isLocked ? "Unlock Selected" : "Lock Selected";
+        btnToggleLock.setAttribute("aria-label", btnToggleLock.title);
         btnToggleLock.setAttribute("aria-pressed", String(isLocked));
         btnToggleLock.innerHTML = '<i data-lucide="' + (isLocked ? "lock-open" : "lock") + '"></i>';
     }
@@ -7448,20 +7867,12 @@ function updateAnnotationToolbarButtons() {
     updateAnnotationStyleControls();
 }
 
-// Global active drag vars for annotations
-let activeDragAnnotation = null;
-let annotDragOffsetX = 0;
-let annotDragOffsetY = 0;
-let activeResizeAnnotation = null;
-let annotResizeStartW = 0;
-let annotResizeStartH = 0;
-let annotResizeStartX = 0;
-let annotResizeStartY = 0;
+let activeAnnotationGesture = null;
 
 function renderAnnotations() {
     const container = document.getElementById("annotations-container");
     if (!container) return;
-    const canEditAnnotations = canEditHr();
+    const canEditAnnotations = workspaceEditing && canEditHr();
 
     const visibleAnnotations = getVisibleAnnotations();
     const layoutEditingBlocked = isLayoutEditingBlocked();
@@ -7470,7 +7881,7 @@ function renderAnnotations() {
     }
     
     container.innerHTML = "";
-    
+
     const filteredAnnots = visibleAnnotations;
     filteredAnnots.forEach(annot => {
         if (annot.type === "frame") {
@@ -7482,7 +7893,8 @@ function renderAnnotations() {
             el.style.width = `${getAnnotationDimension(annot, "width", 240, ANNOTATION_MIN_WIDTH, ANNOTATION_MAX_WIDTH)}px`;
             el.style.height = `${getAnnotationDimension(annot, "height", 160, ANNOTATION_MIN_HEIGHT, ANNOTATION_MAX_HEIGHT)}px`;
             el.style.borderColor = getAnnotationColor(annot);
-            el.style.backgroundColor = getAnnotationFillColor(annot.color);
+            if (annot.borderOpacity != null) el.style.borderColor = getAnnotationFillColor(annot.color, getAnnotationNumber(annot, "borderOpacity", 100, 0, 100));
+            el.style.backgroundColor = getAnnotationFillColor(annot.color, annot.fillOpacity);
             el.classList.toggle("selected", annot.id === selectedAnnotationId);
             
             el.innerHTML = `
@@ -7514,7 +7926,7 @@ function renderAnnotations() {
                 }
             });
             titleEl.addEventListener("keydown", (e) => {
-                if (e.key === "Enter") {
+                if (e.key === "Enter" && !e.isComposing) {
                     e.preventDefault();
                     titleEl.blur();
                 }
@@ -7577,6 +7989,13 @@ function renderAnnotations() {
                 return;
             }
             wrapper.appendChild(del);
+            if (!layoutEditingBlocked && !getAnnotationLocked(annot)) {
+                const grip = document.createElement("span");
+                grip.className = "annotation-move-handle";
+                grip.title = "ลากเพื่อย้ายข้อความ";
+                grip.innerHTML = '<i data-lucide="move"></i>';
+                wrapper.appendChild(grip);
+            }
             
             // Edit text
             txt.addEventListener("blur", () => {
@@ -7589,7 +8008,7 @@ function renderAnnotations() {
                 }
             });
             txt.addEventListener("keydown", (e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
                     e.preventDefault();
                     txt.blur();
                 }
@@ -7607,7 +8026,7 @@ function renderAnnotations() {
                 selectAnnotation(annot.id);
                 if (isLayoutEditingBlocked()) return;
                 if (e.target.closest(".annotation-text-delete-btn")) return;
-                if (e.target === txt && document.activeElement === txt) return; // allow typing selection
+                if (txt.contains(e.target) && (e.pointerType !== "mouse" || document.activeElement === txt)) return;
                 if (getAnnotationLocked(annot)) return;
                 e.stopPropagation();
                 startDragAnnotation(e, annot, wrapper);
@@ -7623,89 +8042,78 @@ function renderAnnotations() {
 function startDragAnnotation(e, annot, el) {
     if (!requireEditorAction()) return;
     if (isLayoutEditingBlocked() || e.button !== 0 || getAnnotationLocked(annot)) return;
-    el.setPointerCapture(e.pointerId);
-    activeDragAnnotation = { annot, el };
-    
-    annotDragOffsetX = (e.clientX / currentScale) - annot.x;
-    annotDragOffsetY = (e.clientY / currentScale) - annot.y;
-    
-    window.addEventListener("pointermove", handleDragAnnotationMove);
-    window.addEventListener("pointerup", handleDragAnnotationEnd);
-}
-
-function handleDragAnnotationMove(e) {
-    if (isLayoutEditingBlocked()) return;
-    if (!activeDragAnnotation) return;
-    const { annot, el } = activeDragAnnotation;
-    
-    const newX = Math.round(e.clientX / currentScale - annotDragOffsetX);
-    const newY = Math.round(e.clientY / currentScale - annotDragOffsetY);
-    
-    annot.x = newX;
-    annot.y = newY;
-    el.style.left = `${newX}px`;
-    el.style.top = `${newY}px`;
-}
-
-function handleDragAnnotationEnd(e) {
-    if (!activeDragAnnotation) return;
-    const { el } = activeDragAnnotation;
-    try {
-        el.releasePointerCapture(e.pointerId);
-    } catch(err) {}
-    
-    pushAnnotationHistory();
-    saveAnnotations();
-    activeDragAnnotation = null;
-    window.removeEventListener("pointermove", handleDragAnnotationMove);
-    window.removeEventListener("pointerup", handleDragAnnotationEnd);
+    beginAnnotationGesture(e, annot, el, false);
 }
 
 function startResizeAnnotation(e, annot, el) {
     if (!requireEditorAction()) return;
     if (isLayoutEditingBlocked() || e.button !== 0 || getAnnotationLocked(annot)) return;
-    el.setPointerCapture(e.pointerId);
-    activeResizeAnnotation = { annot, el };
-    
-    annotResizeStartW = annot.width || 240;
-    annotResizeStartH = annot.height || 160;
-    annotResizeStartX = e.clientX;
-    annotResizeStartY = e.clientY;
-    
-    window.addEventListener("pointermove", handleResizeAnnotationMove);
-    window.addEventListener("pointerup", handleResizeAnnotationEnd);
+    beginAnnotationGesture(e, annot, el, true);
 }
 
-function handleResizeAnnotationMove(e) {
-    if (isLayoutEditingBlocked()) return;
-    if (!activeResizeAnnotation) return;
-    const { annot, el } = activeResizeAnnotation;
-    
-    const deltaX = (e.clientX - annotResizeStartX) / currentScale;
-    const deltaY = (e.clientY - annotResizeStartY) / currentScale;
-    
-    const newW = Math.min(ANNOTATION_MAX_WIDTH, Math.max(ANNOTATION_MIN_WIDTH, Math.round(annotResizeStartW + deltaX)));
-    const newH = Math.min(ANNOTATION_MAX_HEIGHT, Math.max(ANNOTATION_MIN_HEIGHT, Math.round(annotResizeStartH + deltaY)));
-    
-    annot.width = newW;
-    annot.height = newH;
-    el.style.width = `${newW}px`;
-    el.style.height = `${newH}px`;
+function beginAnnotationGesture(e, annot, el, resize) {
+    if (!e.isPrimary || activeAnnotationGesture) return;
+    activeAnnotationGesture = {
+        pointerId: e.pointerId, annot, el, resize, x: e.clientX, y: e.clientY,
+        width: el.offsetWidth, height: el.offsetHeight, scale: currentScale
+    };
+    try { el.setPointerCapture(e.pointerId); } catch {}
+    el.addEventListener("lostpointercapture", finishAnnotationGesture);
+    window.addEventListener("pointermove", moveAnnotationGesture);
+    window.addEventListener("pointerup", finishAnnotationGesture);
+    window.addEventListener("pointercancel", finishAnnotationGesture);
 }
 
-function handleResizeAnnotationEnd(e) {
-    if (!activeResizeAnnotation) return;
-    const { el } = activeResizeAnnotation;
-    try {
-        el.releasePointerCapture(e.pointerId);
-    } catch(err) {}
-    
+function moveAnnotationGesture(e) {
+    const drag = activeAnnotationGesture;
+    if (!drag || drag.pointerId !== e.pointerId || isLayoutEditingBlocked()) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.preview && Math.hypot(dx, dy) < 6) return;
+    suppressChartClick = true;
+    // Keep previews out of history and any writes triggered by another control.
+    const { annot, el, scale } = drag;
+    if (drag.resize) {
+        const width = Math.min(ANNOTATION_MAX_WIDTH, Math.max(ANNOTATION_MIN_WIDTH, Math.round(drag.width + dx / scale)));
+        const height = Math.min(ANNOTATION_MAX_HEIGHT, Math.max(ANNOTATION_MIN_HEIGHT, Math.round(drag.height + dy / scale)));
+        drag.preview = { width, height };
+        el.style.width = `${width}px`;
+        el.style.height = `${height}px`;
+    } else {
+        const x = Math.round(Number(annot.x) + dx / scale), y = Math.round(Number(annot.y) + dy / scale);
+        drag.preview = { x, y };
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
+    }
+}
+
+function finishAnnotationGesture(e) {
+    const drag = activeAnnotationGesture;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const { el, annot, preview } = drag;
+    if (e.type === "lostpointercapture" && e.target !== el) return;
+    activeAnnotationGesture = null;
+    window.removeEventListener("pointermove", moveAnnotationGesture);
+    window.removeEventListener("pointerup", finishAnnotationGesture);
+    window.removeEventListener("pointercancel", finishAnnotationGesture);
+    el.removeEventListener("lostpointercapture", finishAnnotationGesture);
+    try { el.releasePointerCapture(e.pointerId); } catch {}
+    if (!preview) return;
+    if (e.type !== "pointerup" || isLayoutEditingBlocked() || isPresentationMode ||
+        !el.isConnected || getAnnotationLocked(annot) || !annotations.includes(annot)) {
+        if (drag.resize) {
+            el.style.width = `${drag.width}px`;
+            el.style.height = `${drag.height}px`;
+        } else {
+            el.style.left = `${annot.x}px`;
+            el.style.top = `${annot.y}px`;
+        }
+        return;
+    }
+    if (Object.keys(preview).every(key => annot[key] === preview[key])) return;
     pushAnnotationHistory();
+    Object.assign(annot, preview);
     saveAnnotations();
     updateAnnotationStyleControls();
-    activeResizeAnnotation = null;
-    window.removeEventListener("pointermove", handleResizeAnnotationMove);
-    window.removeEventListener("pointerup", handleResizeAnnotationEnd);
 }
 
 function deleteAnnotation(id) {
@@ -7742,6 +8150,32 @@ function setupAnnotationListeners() {
     if (!canEditHr()) return;
     if (annotationListenersInitialized) return;
     annotationListenersInitialized = true;
+    const borderInput = document.getElementById("annotation-border-opacity");
+    borderInput?.addEventListener("input", e => {
+        if (!canEditHr() || isLayoutEditingBlocked()) return;
+        const selected = getSelectedAnnotation();
+        if (!selected || selected.type !== "frame") return;
+        document.getElementById("annotation-border-opacity-value").textContent = `${e.target.value}%`;
+        document.querySelectorAll(".annotation-card").forEach(card => {
+            if (card.dataset.id === selected.id) card.style.borderColor = getAnnotationFillColor(selected.color, e.target.value);
+        });
+    });
+    borderInput?.addEventListener("change", e => {
+        applySelectedAnnotationStyle({ borderOpacity: e.target.value });
+    });
+    const opacityInput = document.getElementById("annotation-opacity");
+    opacityInput?.addEventListener("input", e => {
+        if (!canEditHr() || isLayoutEditingBlocked()) return;
+        const selected = getSelectedAnnotation();
+        if (!selected || selected.type !== "frame") return;
+        document.getElementById("annotation-opacity-value").textContent = `${e.target.value}%`;
+        document.querySelectorAll(".annotation-card").forEach(card => {
+            if (card.dataset.id === selected.id) card.style.backgroundColor = getAnnotationFillColor(selected.color, e.target.value);
+        });
+    });
+    opacityInput?.addEventListener("change", e => {
+        applySelectedAnnotationStyle({ fillOpacity: e.target.value });
+    });
     const colorInput = document.getElementById("annotation-color-picker");
     const fontSizeInput = document.getElementById("annotation-font-size");
     const widthInput = document.getElementById("annotation-width");
@@ -7753,21 +8187,40 @@ function setupAnnotationListeners() {
     fontSizeInput?.addEventListener("change", (e) => {
         applySelectedAnnotationStyle({ fontSize: e.target.value });
     });
+    fontSizeInput?.addEventListener("keydown", e => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            e.target.blur();
+        }
+    });
     fontSizeInput?.addEventListener("input", (e) => {
-        applySelectedAnnotationStyle({ fontSize: e.target.value });
+        if (!canEditHr() || isLayoutEditingBlocked()) return;
+        const selected = getSelectedAnnotation();
+        const size = Number(e.target.value);
+        if (!selected || selected.type !== "text" || e.target.value === ""
+            || !Number.isFinite(size) || size < ANNOTATION_MIN_FONT_SIZE || size > ANNOTATION_MAX_FONT_SIZE) return;
+        document.querySelectorAll(".annotation-text-wrapper").forEach(wrapper => {
+            if (wrapper.dataset.id === selected.id) wrapper.querySelector(".annotation-text").style.fontSize = `${size}px`;
+        });
     });
-    widthInput?.addEventListener("change", (e) => {
-        applySelectedAnnotationStyle({ width: e.target.value });
-    });
-    widthInput?.addEventListener("input", (e) => {
-        applySelectedAnnotationStyle({ width: e.target.value });
-    });
-    heightInput?.addEventListener("change", (e) => {
-        applySelectedAnnotationStyle({ height: e.target.value });
-    });
-    heightInput?.addEventListener("input", (e) => {
-        applySelectedAnnotationStyle({ height: e.target.value });
-    });
+    // Preview dimensions while typing. Re-rendering on every digit resets the iPad caret.
+    function previewSize(input, key, min, max) {
+        const selected = getSelectedAnnotation();
+        if (isLayoutEditingBlocked() || selected?.type !== "frame") return;
+        const value = input.valueAsNumber;
+        if (!Number.isFinite(value) || value < min || value > max) return;
+        const frame = document.querySelector(".annotation-card.selected");
+        if (frame) frame.style[key] = `${Math.round(value)}px`;
+    }
+    function commitSize(input, key) {
+        if (input.value !== "") applySelectedAnnotationStyle({ [key]: input.value });
+        else renderAnnotations();
+        updateAnnotationStyleControls();
+    }
+    widthInput?.addEventListener("input", () => previewSize(widthInput, "width", ANNOTATION_MIN_WIDTH, ANNOTATION_MAX_WIDTH));
+    widthInput?.addEventListener("change", () => commitSize(widthInput, "width"));
+    heightInput?.addEventListener("input", () => previewSize(heightInput, "height", ANNOTATION_MIN_HEIGHT, ANNOTATION_MAX_HEIGHT));
+    heightInput?.addEventListener("change", () => commitSize(heightInput, "height"));
 
     // Toolbar buttons
     document.getElementById("tool-add-frame").addEventListener("click", () => {

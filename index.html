@@ -10,7 +10,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
-    <link rel="stylesheet" href="style.css?v=6">
+    <link rel="stylesheet" href="style.css?v=11">
     <!-- SVG Favicon -->
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>👥</text></svg>">
 </head>
@@ -74,6 +74,14 @@
         </div>
     </div>
 
+    <div id="hr-viewer-signin" class="login-overlay" aria-modal="true" role="dialog" aria-labelledby="hr-viewer-title">
+        <div class="login-card" lang="th">
+            <h2 id="hr-viewer-title">เปิดผังองค์กร</h2>
+            <p>เข้าสู่ระบบด้วยบัญชี PFIG เพื่อดูผังองค์กรในโหมดอ่านอย่างเดียว</p>
+            <a id="hr-viewer-retry" class="btn btn-secondary btn-block" href="/api/pfig-sso?action=start_hr_view">เข้าสู่ระบบ PFIG</a>
+        </div>
+    </div>
+
     <div class="app-container" id="app-container">
         <!-- Sidebar -->
         <aside class="sidebar" id="app-sidebar">
@@ -114,15 +122,6 @@
                 </ul>
             </div>
 
-            <div class="sidebar-footer">
-                <button class="btn btn-secondary btn-block" id="btn-export-data" style="margin-bottom: 8px;">
-                    <i data-lucide="download"></i> Export Backup (.json)
-                </button>
-                <button class="btn btn-secondary btn-block" id="btn-import-trigger">
-                    <i data-lucide="upload"></i> Import Backup (.json)
-                </button>
-                <input type="file" id="import-file-input" accept=".json" style="display: none;">
-            </div>
         </aside>
 
         <!-- Main Content Area -->
@@ -136,48 +135,33 @@
 
                 <div class="search-container">
                     <i data-lucide="search" class="search-icon"></i>
-                    <input type="text" id="search-input" placeholder="Search employees by name, role or department...">
+                    <input type="text" id="search-input" aria-label="ค้นหาชื่อ ตำแหน่ง หรือแผนก" placeholder="ค้นหาชื่อ ตำแหน่ง หรือแผนก">
                     <div class="search-results-dropdown" id="search-results"></div>
                 </div>
 
                 <!-- Auto-save Sync Status Indicator -->
-                <div class="sync-status" id="sync-status">
+                <div class="sync-status" id="sync-status" role="status">
                     <i data-lucide="cloud" class="sync-icon success"></i>
                     <span class="sync-text">Saved to Cloud</span>
                 </div>
 
-                <div class="actions-group">
-                    <button class="btn btn-secondary" id="btn-manage-employees" style="margin-right: 8px;">
-                        <i data-lucide="users"></i> Employees
-                    </button>
-                    <button class="btn btn-secondary" id="btn-manage-positions" style="margin-right: 8px;">
-                        <i data-lucide="briefcase-business"></i> Positions
-                    </button>
-                    <button class="btn btn-secondary" id="btn-sync-microsoft" style="margin-right: 8px;">
-                        <i data-lucide="refresh-cw"></i> Sync Microsoft 365
-                    </button>
-                    <button class="btn btn-secondary" id="btn-admin-login" style="margin-right: 8px;">
-                        <i data-lucide="shield-check"></i> Admin Sign in
-                    </button>
-                    <button class="btn btn-primary" id="btn-add-employee">
-                        <i data-lucide="user-plus"></i> Add Employee
-                    </button>
-                </div>
-            </header>
-
-            <!-- Chart Control Bar -->
-            <div class="chart-controls" id="chart-controls">
-                <div class="chart-view-heading">
                     <div class="view-info">
                         <h2 id="current-view-title">Overall Organization</h2>
                         <span id="current-view-desc">Showing the organization as of today</span>
                     </div>
-                    <div class="chart-mode-switch" role="group" aria-label="Organization chart timeframe">
-                        <button type="button" class="chart-mode-btn active" data-chart-mode="current" aria-pressed="true">Current Chart</button>
-                        <button type="button" class="chart-mode-btn" data-chart-mode="future" aria-pressed="false">Future Chart</button>
+                <div id="chart-controls">
+                    <div class="zoom-controls">
+                        <button class="zoom-btn" id="zoom-out" aria-label="Zoom Out" title="Zoom Out"><i data-lucide="minus"></i></button>
+                        <span class="zoom-level" id="zoom-percent">100%</span>
+                        <button class="zoom-btn" id="zoom-in" aria-label="Zoom In" title="Zoom In"><i data-lucide="plus"></i></button>
+                        <button class="zoom-btn" id="zoom-fit" aria-label="Fit to Screen" title="Fit to Screen"><i data-lucide="maximize-2"></i></button>
                     </div>
-                </div>
-                <div class="chart-control-actions">
+                    <a id="hr-editor-signin" class="btn btn-primary" href="/api/pfig-sso?action=start" hidden>เข้าสู่ระบบเพื่อแก้ไข</a>
+                    <div class="workspace-modes" role="group" aria-label="โหมดผังองค์กร">
+                        <button id="workspace-view" class="btn" aria-pressed="true" title="ดูผัง">View</button>
+                        <button id="workspace-edit" class="btn" aria-pressed="false" title="แก้ไขผัง">Edit</button>
+                    </div>
+                    <button class="btn btn-primary" id="workspace-add" popovertarget="add-menu">＋ เพิ่ม</button>
                     <span class="presentation-status" id="presentation-status" aria-live="polite">
                         <span class="presentation-status-dot"></span>
                         Presenting
@@ -187,19 +171,60 @@
                         <span>Presentation</span>
                         <kbd>P</kbd>
                     </button>
-                    <div class="zoom-controls">
-                        <button class="zoom-btn" id="zoom-out" title="Zoom Out"><i data-lucide="minus"></i></button>
-                        <span class="zoom-level" id="zoom-percent">100%</span>
-                        <button class="zoom-btn" id="zoom-in" title="Zoom In"><i data-lucide="plus"></i></button>
-                        <button class="zoom-btn" id="zoom-fit" title="Fit to Screen"><i data-lucide="maximize-2"></i></button>
-                        <button type="button" class="zoom-btn layout-lock-toggle" id="btn-layout-lock" aria-label="Lock Layout" aria-pressed="false" title="Lock layout editing"><i data-lucide="lock-open"></i></button>
-                        <button class="zoom-btn" id="btn-auto-layout" title="Restore Latest Saved Layout"><i data-lucide="history"></i></button>
-                        <button class="zoom-btn" id="btn-expand-all" title="Expand All Positions"><i data-lucide="unfold-vertical"></i></button>
-                    </div>
+                    <button class="btn btn-secondary" popovertarget="tools-menu" aria-label="เครื่องมือเพิ่มเติม" title="เครื่องมือเพิ่มเติม"><i data-lucide="ellipsis"></i></button>
                 </div>
-            </div>
+                <div popover id="add-menu" class="workspace-menu">
+                    <button class="btn" id="btn-add-employee">เพิ่มพนักงาน</button>
+                    <button class="btn" id="quick-position">เพิ่มตำแหน่ง</button>
+                    <button class="btn" id="quick-vacant">สร้างตำแหน่งว่าง</button>
+                    <button class="btn" id="quick-assign">มอบหมายให้พนักงานเดิม</button>
+                </div>
+                <div popover id="tools-menu" class="workspace-menu">
+                    <div class="chart-mode-switch" role="group" aria-label="Organization chart timeframe">
+                        <button type="button" class="chart-mode-btn active" data-chart-mode="current" aria-pressed="true">Current Chart</button>
+                        <button type="button" class="chart-mode-btn" data-chart-mode="future" aria-pressed="false">Future Chart</button>
+                    </div>
+                    <button type="button" class="btn btn-secondary" id="btn-hidden-people" title="จัดการพนักงานที่ซ่อนเฉพาะมุมมองนี้">
+                        <i data-lucide="eye-off"></i><span>พนักงานที่ซ่อน</span>
+                    </button>
+                    <button class="btn btn-secondary" id="btn-manage-employees" style="margin-right: 8px;">
+                        <i data-lucide="users"></i> Employees
+                    </button>
+                    <button class="btn btn-secondary" id="btn-manage-positions" style="margin-right: 8px;">
+                        <i data-lucide="briefcase-business"></i> Positions
+                    </button>
+                    <button class="btn btn-secondary" id="btn-sync-microsoft" style="margin-right: 8px;">
+                        <i data-lucide="refresh-cw"></i> Sync Microsoft 365
+                    </button>
+                        <button type="button" class="btn layout-lock-toggle" id="btn-layout-lock" aria-label="Lock Layout" aria-pressed="false" title="Lock layout editing"><i data-lucide="lock-open"></i></button>
+                        <button class="btn" id="btn-auto-layout" title="Restore Latest Saved Layout"><i data-lucide="history"></i> คืนค่าผัง</button>
+                        <button class="btn" id="btn-expand-all" title="Expand All Positions"><i data-lucide="unfold-vertical"></i> ขยายทุกตำแหน่ง</button>
+                <button class="btn btn-secondary btn-block" id="btn-export-data" style="margin-bottom: 8px;">
+                    <i data-lucide="download"></i> Export Backup (.json)
+                </button>
+                <button class="btn btn-secondary btn-block" id="btn-import-trigger">
+                    <i data-lucide="upload"></i> Import Backup (.json)
+                </button>
+                <input type="file" id="import-file-input" accept=".json" style="display: none;">
+                    <button class="btn btn-secondary" id="btn-admin-login" style="margin-right: 8px;">
+                        <i data-lucide="shield-check"></i> Admin Sign in
+                    </button>
+                    <small>แตะการ์ดเพื่อดูรายละเอียด · ลากการ์ดในโหมด Edit เพื่อย้าย · ใช้สองนิ้วเลื่อนหรือซูมผัง</small>
+                    <small>F พอดีจอ · 0 ภาพรวม · Space + ลาก เลื่อนผัง</small>
+                </div>
+            </header>
             <!-- Chart Container (Viewport) -->
             <div class="chart-viewport" id="chart-viewport">
+                <nav id="overview-nav" aria-label="มุมมององค์กร">
+                    <button id="company-home" title="กลับภาพรวมบริษัท (0)">ภาพรวมบริษัท</button>
+                    <button id="chart-level" title="ขยายกรอบใกล้กลางจอ หรือดับเบิลคลิกกรอบที่ต้องการ">ขยายกรอบ</button>
+                    <button id="detail-level" title="ขยายการ์ดใกล้กลางจอ">รายละเอียด</button>
+                    <button id="overview-fit" aria-label="พอดีจอ" title="พอดีจอ (F)"><i data-lucide="maximize-2"></i> พอดีจอ</button>
+                    <button id="overview-full" aria-label="เต็มจอ" title="เต็มจอ"><i data-lucide="expand"></i></button>
+                </nav>
+                <button id="overview-map" hidden aria-label="แผนที่ย่อ คลิกเพื่อเลื่อนผัง" title="คลิกเพื่อเลื่อนผัง">
+                    <canvas width="360" height="216"></canvas>
+                </button>
                 <!-- Annotation Drawing Toolbar -->
                 <div class="annotation-toolbar" id="annotation-toolbar">
                     <button class="tool-btn" id="tool-add-frame" title="Add Frame (เพิ่มกรอบ)"><i data-lucide="square"></i></button>
@@ -208,6 +233,16 @@
                         <label class="annotation-style-field" title="Annotation color">
                             <span>Color</span>
                             <input type="color" id="annotation-color-picker" value="#4f46e5" aria-label="Annotation color" disabled>
+                        </label>
+                        <label class="annotation-style-field annotation-frame-style-control" title="ความเข้มพื้นหลังของกรอบที่เลือก">
+                            <span>พื้นหลัง</span>
+                            <input type="range" id="annotation-opacity" min="0" max="100" step="1" value="8" aria-label="ความเข้มพื้นหลังกรอบ" disabled>
+                            <output id="annotation-opacity-value" for="annotation-opacity">8%</output>
+                        </label>
+                        <label class="annotation-style-field annotation-frame-style-control" title="ความเข้มเส้นขอบ 0% คือไม่แสดงเส้น">
+                            <span>เส้นขอบ</span>
+                            <input type="range" id="annotation-border-opacity" min="0" max="100" step="1" value="100" aria-label="ความเข้มเส้นขอบกรอบ" disabled>
+                            <output id="annotation-border-opacity-value" for="annotation-border-opacity">100%</output>
                         </label>
                         <label class="annotation-style-field annotation-text-size-control" title="Text size">
                             <span>Text</span>
@@ -263,7 +298,7 @@
                     <div class="combine-drop-zones-overlay" id="combine-drop-zones-overlay" aria-hidden="true"></div>
 
                     <!-- Annotations Overlay -->
-                    <div id="annotations-container" class="annotations-container" style="position: absolute; top: 0; left: 0; pointer-events: none; width: 100%; height: 100%; z-index: 5;"></div>
+                    <div id="annotations-container" class="annotations-container" style="position: absolute; top: 0; left: 0; pointer-events: none; width: 100%; height: 100%;"></div>
 
                     <!-- DOM tree content -->
                     <div class="tree-container" id="tree-container">
@@ -468,6 +503,10 @@
             <!-- Rendered dynamically -->
         </div>
         <div class="drawer-footer detail-drawer-footer">
+            <button type="button" class="btn btn-primary" id="add-report">＋ เพิ่มลูกทีม</button>
+            <button type="button" class="btn btn-secondary" id="btn-hide-person">
+                <i data-lucide="eye-off"></i> ซ่อนในมุมมองนี้
+            </button>
             <button type="button" class="btn btn-secondary detail-split-action" id="btn-split-employee-position" hidden>
                 <i data-lucide="scissors"></i> แยกตำแหน่งงาน (Split Position)
             </button>
@@ -654,10 +693,10 @@
 
     <!-- Employee Form Modal -->
     <div class="modal-overlay" id="form-modal-overlay"></div>
-    <div class="modal" id="form-modal">
+    <div class="modal" id="form-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" inert>
         <div class="modal-header">
             <h3 id="modal-title">Add New Employee</h3>
-            <button class="close-btn" id="close-form-modal"><i data-lucide="x"></i></button>
+            <button class="close-btn" id="close-form-modal" aria-label="ปิดแบบฟอร์ม"><i data-lucide="x"></i></button>
         </div>
         <form id="employee-form">
 
@@ -665,6 +704,11 @@
             <input type="hidden" id="form-person-id">
             <input type="hidden" id="form-photo-data">
             <div class="modal-body">
+                <div id="placement-fields" hidden>
+                    <div class="form-group"><label for="placement-manager">รายงานต่อ</label><select id="placement-manager"></select></div>
+                    <div class="form-group"><label for="placement-seat">ตำแหน่ง</label><select id="placement-seat"></select></div>
+                    <div class="form-group" id="placement-person-row"><label for="placement-person">พนักงาน</label><select id="placement-person"></select></div>
+                </div>
                 <div class="form-row">
                     <div class="profile-form-top">
                         <button type="button" class="photo-picker" id="btn-photo-trigger">
@@ -728,6 +772,7 @@
                 </div>
             </div>
             <div class="modal-footer">
+                <small role="alert" id="placement-error"></small>
                 <button type="button" class="btn btn-secondary" id="btn-cancel-form">Cancel</button>
                 <button type="submit" class="btn btn-primary" id="btn-submit-form">Save Employee</button>
             </div>
@@ -749,6 +794,15 @@
     <script src="presentation-controller.js?v=1"></script>
     <script src="connection-routing.js?v=1"></script>
     <script src="operation-view.js?v=2"></script>
-    <script src="app.js?v=3.22"></script>
+    <dialog id="hidden-people-dialog" aria-labelledby="hidden-people-title">
+        <div class="hidden-people-heading"><h3 id="hidden-people-title">พนักงานที่ซ่อน</h3><button type="button" class="btn btn-secondary" id="close-hidden-people">ปิด</button></div>
+        <p id="hidden-people-scope"></p>
+        <p class="hidden-people-hint">ซ่อนเฉพาะมุมมองนี้บนเครื่องนี้ โดยไม่นับรายการที่ซ่อนใน P/S ข้อมูลเดิมไม่ถูกลบ</p>
+        <div id="hidden-people-list"></div>
+        <button type="button" class="btn btn-secondary" id="restore-all-hidden-people">ยกเลิกซ่อนทั้งหมดในมุมมองนี้</button>
+    </dialog>
+    <script src="chart-visibility.js?v=1"></script>
+    <script src="app.js?v=3.29"></script>
+    <script src="overview.js?v=2"></script>
 </body>
 </html>

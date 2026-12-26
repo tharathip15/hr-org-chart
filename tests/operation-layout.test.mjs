@@ -74,10 +74,11 @@ test("dragging OPERATION Current persists only its active manual-layout scope", 
     let draggedId = 3;
     let draggedPositionIds = [3];
     let dragStartCoordinates = new Map([[3, { x: 500, y: 600 }]]);
-    let activeDragCard = { classList: { remove() {} } };
+    let activeDragCard = { isConnected: true, removeEventListener() {}, classList: { remove() {} } };
+    let dragPointerId = 1;
+    const isPresentationMode = false;
     let dragPointerCaptured = false;
     let cardDragMoved = true;
-    let suppressCardClickId = null;
     let dragStartClientX = 0;
     let dragStartClientY = 0;
     let latestPositionsSavePromise = Promise.resolve(true);
@@ -93,7 +94,7 @@ test("dragging OPERATION Current persists only its active manual-layout scope", 
     ${extractFunction("getActiveStorageScopeKey")}
     ${extractFunction("getRenderedPositionCoordinates")}
     ${extractFunction("handleCardDragEnd").replaceAll("handleCardDragEnd", "finishCardDrag")}
-    finishCardDrag({ pointerId: 1 });
+    finishCardDrag({ type: "pointerup", pointerId: 1 });
     globalThis.result = positions[0];
   `, context);
 
@@ -160,6 +161,7 @@ test("expanding OPERATION Current leaves Future and Overview collapse state unch
     ]);
     let currentChartRenderContext = { realToDisplayId: new Map() };
     const canEditHr = () => true;
+    const workspaceEditing = true;
     const savePreferences = () => Promise.resolve(true);
     const renderAll = () => {};
     const fitToScreen = () => {};
@@ -189,6 +191,7 @@ test("aggregate chart cards do not expose structural actions", () => {
     ${chartViewScopeSource}
     let selectedDept = "All";
     const canEditHr = () => true;
+    const workspaceEditing = true;
     ${extractFunction("chartStructuralActionsAllowed")}
     globalThis.allowedFor = department => {
       selectedDept = department;

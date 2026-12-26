@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import crypto from "node:crypto";
+import {companySession} from '../../server/pfig-sso/native.mjs';
 
 export const SESSION_COOKIE_NAME = "pfig_hr_session";
 const SESSION_TTL_SECONDS = 8 * 60 * 60;
@@ -113,6 +114,12 @@ function parseCookies(request) {
 }
 
 export function getSession(request) {
+  // Personal SSO takes precedence over all legacy cookies, including shared PIN sessions.
+  if (process.env.PFIG_PERSONAL_SSO_ONLY === '1') {
+    const verified=companySession(request);
+    return verified?.pfigUserId && verified.oid && verified.tid ? verified : null;
+  }
+  if(companySession(request))return companySession(request);
   return parseSessionToken(parseCookies(request)[SESSION_COOKIE_NAME]);
 }
 

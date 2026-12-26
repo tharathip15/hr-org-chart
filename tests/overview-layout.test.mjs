@@ -22,7 +22,7 @@ test("department views use every real department position", () => {
 });
 
 test("sidebar statistics continue to count real positions", () => {
-    assert.match(appSource, /EmployeeDirectory\.getStaffingSummary\(employees, positions\)/);
+    assert.match(appSource, /const seats = buildChartRenderContext\(\)\.realVisiblePositions/);
 });
 
 test("app renders visible positions with absolute CSS positioning", () => {
@@ -108,8 +108,8 @@ test("auto arrange restores the latest saved layout", () => {
 });
 
 test("fit to screen keeps oversized charts inside the chart viewport edge", () => {
-    assert.match(appSource, /const scaledContentWidth = bounds\.width \* nextScale;/);
-    assert.match(appSource, /nextPanX = padding - bounds\.minX \* nextScale;/);
+    assert.match(appSource, /\(width - padding \* 2\) \/ bounds\.width/);
+    assert.match(appSource, /nextPanX = \(width - bounds\.width \* nextScale\) \/ 2 - bounds\.minX \* nextScale/);
 });
 
 test("toggling a position refits the chart after visibility changes", () => {

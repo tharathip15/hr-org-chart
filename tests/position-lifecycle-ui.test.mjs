@@ -32,7 +32,7 @@ test("vacant positions open a lifecycle drawer that can close without deleting h
     assert.match(htmlSource, /id="position-lifecycle-drawer"/);
     assert.match(htmlSource, /id="btn-close-position"/);
     assert.match(appSource, /openPositionLifecycleDrawer\(id, \{ source: "chart" \}\)/);
-    assert.match(appSource, /position\.status = status/);
+    assert.match(appSource, /updated\.status = status/);
     assert.doesNotMatch(
         appSource.slice(appSource.indexOf("async function savePositionLifecycle"), appSource.indexOf("/* Modals: CRUD Form management */")),
         /positions\s*=\s*positions\.filter/

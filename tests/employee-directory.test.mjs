@@ -179,7 +179,7 @@ test("provides a separate, keyboard-accessible delete action for each employee r
     assert.match(appSource, /class="employee-row-shell"/);
     assert.match(appSource, /<button type="button" class="employee-row" data-employee-id="\$\{employee\.id\}">/);
     assert.match(appSource, /<button type="button" class="employee-row-delete" data-employee-id="\$\{employee\.id\}" aria-label="Delete \$\{escapeHTML\(employee\.name \|\| "Unnamed employee"\)\}">/);
-    assert.match(appSource, /list\.querySelectorAll\("\.employee-row"\)\.forEach\(row => \{\s*row\.addEventListener\("click", \(\) => openEmployeeForm\(parseInt\(row\.dataset\.employeeId, 10\)\)\);/);
+    assert.match(appSource, /row\.addEventListener\("click", \(\) => \{\s*const id = Number\(row\.dataset\.employeeId\);\s*if \(workspaceEditing\) return openEmployeeForm\(id\);\s*closeEmployeeManagementModal\(\);\s*showEmployeeDetails\(id\);/);
 
     const deleteRowHandler = appSource.match(
         /list\.querySelectorAll\("\.employee-row-delete"\)\.forEach\(button => \{[\s\S]*?\n    \}\);/

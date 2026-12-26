@@ -48,7 +48,7 @@ test("the login surface has Microsoft and Viewer choices with a header Admin con
   assert.match(indexSource, /id="btn-admin-login"/);
   assert.match(indexSource, /Continue as Viewer/);
   assert.doesNotMatch(indexSource, /id="login-form"|id="login-password"|id="btn-login-submit"/);
-  assert.match(indexSource, /<script src="app\.js\?v=3\.22"><\/script>/);
+  assert.match(indexSource, /<script src="app\.js\?v=3\.29"><\/script>/);
 });
 
 test("every browser HR API call is routed through authenticatedFetch", () => {
@@ -162,6 +162,7 @@ function createAuthHarness({
     lucide: { createIcons() {} },
   };
   const context = vm.createContext({
+    workspaceEditing: false,
     URL,
     URLSearchParams,
     TextEncoder,
@@ -196,6 +197,7 @@ function createAuthHarness({
       normalizeDate(value) { return value || ""; },
     },
     ConnectionRouting: {
+      getCapabilities: () => ({ selectable: false, resettable: false }),
       normalizeRoutes(value) { return structuredClone(value || {}); },
     },
     PositionPersistence: {
@@ -221,6 +223,10 @@ function createAuthHarness({
     renderAll() {},
     renderPositionsList() {},
     renderAnnotations() {},
+    requestConnectionDraw() {},
+    isLayoutLocked: false,
+    isPresentationMode: false,
+    selectedConnection: null,
     fetch: async (input, options = {}) => {
       fetchCalls.push({ input, options });
       return fetchImpl(input, options);
@@ -237,6 +243,7 @@ function createAuthHarness({
       notifications.push({ message, type });
     },
     async init() { initCalls += 1; },
+    hideLoader() {},
     setTimeout,
     clearTimeout,
   });
@@ -281,6 +288,41 @@ function jsonResponse(payload, status = 200) {
     headers: { "content-type": "application/json" },
   });
 }
+
+test("PFIG HR viewer starts only with its dedicated read-only session", async () => {
+  for (const identity of [null, { canEdit: true }, { canEdit: false, readOnly: true }]) {
+    const harness = createAuthHarness({
+      url: "https://hr.example.test/?view=hr",
+      fetchImpl: async () => identity ? jsonResponse({ identity }) : jsonResponse({}, 401),
+    });
+
+    await harness.api.startApplication();
+
+    assert.deepEqual(harness.fetchCalls.map(call => call.input), ["/api/session"]);
+    assert.equal(new Headers(harness.fetchCalls[0].options.headers).get("X-PFIG-Org-Chart-View"), "hr");
+    assert.equal(harness.initCalls(), identity?.readOnly ? 1 : 0);
+    assert.equal(harness.elements.get("hr-viewer-signin")?.classList.contains("active") === true, !identity?.readOnly);
+    assert.equal(harness.elements.get("btn-admin-login").hidden, true);
+  }
+});
+
+test("HR personnel admin link offers a fresh sign-in without making the viewer editable", async () => {
+  for (const canStartEditorSignIn of [true, false, undefined]) {
+    const identity = { canEdit: false, readOnly: true, canStartEditorSignIn };
+    const harness = createAuthHarness({
+      url: "https://hr.example.test/?view=hr",
+      fetchImpl: async () => jsonResponse({ identity }),
+    });
+    await harness.api.startApplication();
+    assert.equal(harness.elements.get("hr-editor-signin").hidden, canStartEditorSignIn !== true);
+    assert.equal(harness.api.getState().authSession.canEdit, false);
+    assert.equal(harness.elements.get("btn-admin-login").hidden, true);
+    assert.deepEqual(harness.assignedUrls, []);
+    harness.api.applyAuthSession(null);
+    assert.equal(harness.elements.get("hr-editor-signin").hidden, true);
+  }
+  assert.match(indexSource, /<a id="hr-editor-signin"[^>]+href="\/api\/pfig-sso\?action=start" hidden>/);
+});
 
 test("authenticatedFetch sends cookies on reads and CSRF only on unsafe methods", async () => {
   const harness = createAuthHarness();
@@ -601,7 +643,7 @@ test("HR logout fails closed when the Admin session has no CSRF token", async ()
 test("Viewer mode blocks position-card drag mutations at their entry point", () => {
   assert.match(
     appSource,
-    /function handleCardDragStart\(e\) \{\s*if \(!requireEditorAction\(/,
+    /function handleCardDragStart\(e\) \{\s*if \(isLayoutEditingBlocked\(\)\) return;\s*if \(!requireEditorAction\(/,
   );
 });
 
@@ -891,4 +933,29 @@ test("expired Admin annotation save restores confirmed content and local backup"
     JSON.parse(harness.localStorage.getItem("hr_org_annotations"))[0].text,
     "Confirmed text",
   );
+});
+
+test("consecutive annotation writes preserve gesture order and confirm only the submitted snapshot", async () => {
+  const first = deferred();
+  const second = deferred();
+  let index = 0;
+  const harness = createAuthHarness({ fetchImpl: () => [first.promise, second.promise][index++] });
+  harness.api.applyAuthSession({ identity: { canEdit: true }, csrfToken: "fixture" });
+  const { saveAnnotations } = evaluateMutationSaves(harness);
+  harness.context.annotations = [{ id: "frame", x: 10 }];
+  const move = saveAnnotations();
+  harness.context.annotations[0].x = 20;
+  const resize = saveAnnotations();
+  await Promise.resolve();
+  assert.equal(harness.fetchCalls.length, 1);
+  assert.equal(JSON.parse(harness.fetchCalls[0].options.body)[0].x, 10);
+  first.resolve(jsonResponse({ ok: true }));
+  assert.equal(await move, true);
+  await Promise.resolve();
+  assert.equal(JSON.parse(harness.fetchCalls[1].options.body)[0].x, 20);
+  assert.equal(JSON.parse(harness.localStorage.getItem("hr_org_annotations"))[0].x, 20);
+  second.resolve(jsonResponse({ ok: false }, 403));
+  assert.equal(await resize, false);
+  assert.equal(harness.context.annotations[0].x, 10);
+  assert.equal(JSON.parse(harness.localStorage.getItem("hr_org_annotations"))[0].x, 10);
 });

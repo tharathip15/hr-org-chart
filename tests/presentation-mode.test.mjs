@@ -273,6 +273,7 @@ test("presentation exit restores its snapshot after pending presentation Fit fra
     const zoomCalls = [];
     const context = vm.createContext({
         isPresentationMode: false,
+        overviewUI: { render() {}, exitFull() {} },
         presentationSession: null,
         presentationHideTimer: null,
         presentationPan: null,
@@ -671,7 +672,7 @@ test("presentation CSS isolates the chart and honors reduced motion", () => {
     assert.match(styleSource, /body\.presentation-mode \.chart-controls\s*\{[^}]*display:\s*none/s);
 });
 
-test("presentation Fit contains a wide chart below the ordinary readable zoom floor", () => {
+test("both Fit modes contain and center wide charts", () => {
     const runFit = isPresentationMode => {
         const calls = [];
         const context = vm.createContext({
@@ -685,8 +686,8 @@ test("presentation Fit contains a wide chart below the ordinary readable zoom fl
         return calls[0];
     };
 
-    assert.deepEqual(runFit(true), [864 / 4740, 80, 80]);
-    assert.deepEqual(runFit(false), [0.3, 80, 80]);
+    assert.deepEqual(runFit(true), [864 / 4740, 80, (768 - 864 / 4740 * 1000) / 2]);
+    assert.deepEqual(runFit(false), [976 / 4740, 24, (768 - 976 / 4740 * 1000) / 2]);
 });
 
 test("canvas zoom applies presentation Fit without introducing a lower clamp", () => {
@@ -740,8 +741,8 @@ test("presentation Fit includes enclosing frames and text beyond the employee ca
     assert.ok(Math.abs(1000 * context.currentScale + context.panY - 820) < 1e-9);
 
     vm.runInContext("isPresentationMode = false; fitToScreen();", context);
-    assert.equal(context.currentScale, 1.2, "ordinary Fit continues to consider employee cards only");
-    assert.equal(context.panY, -40);
+    assert.equal(context.currentScale, 852 / 1100, "ordinary Fit includes annotations");
+    assert.ok(Math.abs(context.panY - 100 * context.currentScale - 24) < 1e-9);
 });
 
 test("presentation slides retain the sidebar's default department ordering", () => {
@@ -768,6 +769,7 @@ test("presentation entry makes the chart inert and restores the opener on exit",
     const context = vm.createContext({
         chart,
         isPresentationMode: false,
+        overviewUI: { render() {}, exitFull() {} },
         presentationSession: null,
         presentationHideTimer: null,
         presentationPan: null,

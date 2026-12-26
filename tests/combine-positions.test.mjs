@@ -257,8 +257,8 @@ test("Employee Profile exposes Split as a persistent footer action outside the s
 
     assert.match(detailDrawerSource, /class="drawer-footer detail-drawer-footer"/);
     assert.match(detailDrawerSource, /id="btn-split-employee-position"/);
-    assert.match(htmlSource, /href="style\.css\?v=6"/);
-    assert.match(htmlSource, /src="app\.js\?v=3\.22"/);
+    assert.match(htmlSource, /href="style\.css\?v=11"/);
+    assert.match(htmlSource, /src="app\.js\?v=3\.29"/);
     assert.match(appSource, /btnSplitEmployeePosition\.dataset\.positionId = String\(selectedPosition\.id\)/);
     assert.match(appSource, /btnSplitEmployeePosition\.addEventListener\("click"/);
     assert.doesNotMatch(appSource, /id="btn-open-split-modal"/);
@@ -279,7 +279,7 @@ test("Employee Profile separates Overview grouping from real Combine", () => {
 test("chart structural actions are hidden in aggregate views while Position Management bypasses the chart scope", () => {
     assert.match(
         appSource,
-        /function chartStructuralActionsAllowed\(\)\s*\{\s*return !ChartViewScope\.blocksStructuralActions\(selectedDept\) && canEditHr\(\);\s*\}/
+        /function chartStructuralActionsAllowed\(\)\s*\{\s*return !ChartViewScope\.blocksStructuralActions\(selectedDept\) && workspaceEditing && canEditHr\(\);\s*\}/
     );
     assert.match(
         appSource,

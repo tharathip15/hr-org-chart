@@ -506,6 +506,7 @@ test("a newer successful lock candidate renders the root intent retained from a 
   context.getPositionTitle = position => position.title;
   context.showNotification = () => {};
   context.updateLayoutLockUI = () => {};
+  context.cancelChartEdit = () => {};
   context.renderAnnotations = () => {};
   context.renderAll = () => { renders.chart += 1; };
   context.renderPositionsList = () => { renders.positions += 1; };

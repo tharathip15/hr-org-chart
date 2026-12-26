@@ -23,7 +23,7 @@ test("layout lock is stored in shared preferences for local and deployed APIs", 
 
 test("locked layout blocks card movement and layout restore without blocking navigation", () => {
     assert.match(appSource, /function isLayoutEditingBlocked\(\)/);
-    assert.match(appSource, /function handleCardDragStart\(e\)\s*\{\s*if \(!requireEditorAction\(\)\) return;\s*if \(isLayoutEditingBlocked\(\)\) return;/);
+    assert.match(appSource, /function handleCardDragStart\(e\)\s*\{\s*if \(isLayoutEditingBlocked\(\)\) return;\s*if \(!requireEditorAction\(\)\) return;/);
     assert.match(appSource, /function handleCardDragMove\(e\)\s*\{\s*if \(isLayoutEditingBlocked\(\)\) return;/);
     assert.match(appSource, /async function restoreSavedLayout\(\)\s*\{\s*if \(isLayoutEditingBlocked\(\)\) return;/);
     assert.match(styleSource, /body\.layout-locked \.node-card\s*\{[^}]*cursor:\s*default !important/s);

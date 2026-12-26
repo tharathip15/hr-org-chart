@@ -1,3 +1,4 @@
+import {prepareCompanySession} from '../server/pfig-sso/index.mjs';
 import { put } from "@vercel/blob";
 import { requireEditorWithCsrf } from "./_helpers/session.js";
 
@@ -8,6 +9,7 @@ export const config = {
 };
 
 export default async function handler(request, response) {
+  if(request.method!=='GET'&&process.env.PFIG_SSO_ENABLED==='1'&&!await prepareCompanySession(request,response))return;
   if (request.method !== "POST") {
     response.setHeader("Allow", "POST");
     response.status(405).json({ ok: false, error: "Method not allowed" });

@@ -306,6 +306,10 @@ test("the Position Management list marks exactly one Operation root", () => {
 test("deleting an Operation root reparents children without selecting a replacement root", async () => {
   const { context } = createContext();
   context.operationRootPositionId = 2;
+  context.savePositions = async candidate => {
+    context.positions = candidate;
+    return true;
+  };
   vm.runInContext(extractFunction("async deletePosition"), context);
 
   await context.deletePosition(2);
@@ -318,4 +322,15 @@ test("deleting an Operation root reparents children without selecting a replacem
       { id: 3, title: "Operations Analyst", department: "Operations", managerId: 1, status: "active" }
     ]
   );
+});
+
+test("a failed deletion keeps the root, parent links and collapse preferences", async () => {
+  const { context } = createContext();
+  const before = JSON.stringify(context.positions);
+  context.savePositions = async () => false;
+  context.removeCollapsedPositionId = () => assert.fail("must not remove collapse state");
+  context.savePreferences = () => assert.fail("must not save preferences");
+  vm.runInContext(extractFunction("async deletePosition"), context);
+  assert.equal(await context.deletePosition(2), false);
+  assert.equal(JSON.stringify(context.positions), before);
 });

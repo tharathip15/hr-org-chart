@@ -54,6 +54,24 @@ test("scope counts deduplicate shared identities and exclude vacant or unresolve
   assert.match(context.renderScopeCounts([]), />S 0<\/span>/);
 });
 
+test("P/S excludes hidden people and their seats only in the matching scope and restores counts", () => {
+  const employees = [{ id: 1, personId: "a" }, { id: 2, personId: "a" }, { id: 3, personId: "b" }];
+  const seats = [{ employeeId: 1 }, { employeeId: 2 }, { employeeId: 3 }, { employeeId: null }];
+  const context = vm.createContext({ employees, chartMode: "current", getAssignedEmployee: p => employees.find(e => e.id === p.employeeId) });
+  vm.runInContext(readFileSync(new URL("../chart-visibility.js", import.meta.url), "utf8"), context);
+  vm.runInContext(extractFunction("renderScopeCounts"), context);
+  context.ChartVisibility.hide(employees[0], "All", "current");
+  assert.match(context.renderScopeCounts(seats, "All"), />P 2<\/span>/);
+  assert.match(context.renderScopeCounts(seats, "All"), />S 1<\/span>/);
+  assert.match(context.renderScopeCounts(seats, "Sales"), />P 4<\/span>/);
+  context.chartMode = "future";
+  assert.match(context.renderScopeCounts(seats, "All"), />S 2<\/span>/);
+  context.chartMode = "current";
+  context.ChartVisibility.restoreAll("All", "current");
+  assert.match(context.renderScopeCounts(seats, "All"), />P 4<\/span>/);
+  assert.match(context.renderScopeCounts(seats, "All"), />S 2<\/span>/);
+});
+
 test("every active connector route uses the chart-mode-aware OPERATION scope", () => {
   assert.equal(
     (appSource.match(/ConnectionRouting\.getScopeKey\(\s*selectedDept,\s*typeof chartMode === "string" \? chartMode : "current"\s*\)/g) || []).length,
@@ -141,7 +159,7 @@ test("Overall, OPERATION, and department navigation are native keyboard controls
         ariaCurrent: match[3],
         listeners: {},
         addEventListener(type, listener) { this.listeners[type] = listener; },
-        click() { this.listeners.click(); }
+        click() { this.listeners.click({ detail: 0, timeStamp: 1 }); }
       }));
     },
     get innerHTML() { return this.markup; },
@@ -160,6 +178,7 @@ test("Overall, OPERATION, and department navigation are native keyboard controls
     operationRootPositionId: 1,
     selectedDept: "All",
     document: { getElementById: () => list },
+    lastDepartmentClick: null, window: { matchMedia: () => ({matches: false}) },
     EmployeeDirectory: {
       getDepartmentCounts(items) {
         return items.reduce((counts, position) => {
@@ -212,6 +231,7 @@ test("Operation empty states explain unconfigured, missing, and hidden roots", (
     treeContainer,
     chartMode: "current",
     canEditHr: () => false,
+    workspaceEditing: false,
     escapeHTML: value => value,
     getPositionTitle: position => position.title,
     window: {}
@@ -235,6 +255,7 @@ test("only editors receive the Select Operation Root empty-state action", () => 
       treeContainer,
       chartMode: "future",
       canEditHr: () => canEdit,
+      workspaceEditing: canEdit,
       escapeHTML: value => value,
       getPositionTitle: position => position.title,
       window: {}
@@ -326,6 +347,7 @@ test("Overall, OPERATION modes, and a department restore independent view state"
     ]);
     const clearConnectionRouteEditing = () => {};
     const updateChartModeControls = () => {};
+    const renderSidebarStats = () => {};
     const renderSidebarDeptList = () => {};
     const updateCollapseControls = () => {};
     const renderTree = () => {};
@@ -552,6 +574,7 @@ test("anonymous startup renders a configured cross-department Operation subtree 
     fitToScreen() {},
     clearConnectionRouteEditing() {},
     updateChartModeControls() {},
+    renderSidebarStats() {},
     renderSidebarDeptList() {},
     updateCollapseControls() {},
     getChartModePositions: () => context.positions,
@@ -669,6 +692,7 @@ test("editor startup preserves a configured cyclic Operation subtree through loa
     setLoaderProgress() {},
     setupEventListeners() {},
     renderAll() { context.renderTree(); },
+    overviewUI: { render() {} },
     hideLoader() {},
     requestAnimationFrame: callback => callback(),
     fitToScreen() {},
@@ -745,6 +769,7 @@ test("anonymous Viewer collapse remains local and never attempts a protected pre
     getActiveCollapsedNodes: () => collapsedNodes,
     getCollapsedRealPositionIdsForDisplayId: id => collapsedNodes.has(id) ? [id] : [],
     canEditHr: () => false,
+    workspaceEditing: false,
     savePreferences() {
       throw new Error("anonymous Viewer must not attempt a protected preference write");
     },
@@ -772,6 +797,7 @@ test("Viewer Expand All remains local and performs zero protected writes", async
     ChartViewScope: { supportsCollapse: () => true },
     getActiveCollapsedNodes: () => collapsed,
     canEditHr: () => false,
+    workspaceEditing: false,
     savePreferences() { throw new Error("Viewer Expand All must not save shared preferences"); },
     renderCount: 0,
     fitCount: 0,
@@ -794,6 +820,7 @@ test("Admin Expand All persists the cleared shared collapse candidate", async ()
     ChartViewScope: { supportsCollapse: () => true },
     getActiveCollapsedNodes: () => collapsed,
     canEditHr: () => true,
+    workspaceEditing: true,
     savePreferences: async () => { saves += 1; return true; },
     renderAll() {},
     fitToScreen() {}

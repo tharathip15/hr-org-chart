@@ -554,6 +554,7 @@ test("department and chart mode changes clear route editing before rendering", (
     selectedAnnotationId: 9,
     clearConnectionRouteEditing: () => events.push(["clear", context.selectedDept, context.chartMode]),
     updateChartModeControls: () => events.push(["controls", context.selectedDept]),
+    renderSidebarStats() {},
     renderSidebarDeptList: () => events.push(["sidebar", context.selectedDept]),
     updateCollapseControls: () => events.push(["collapse", context.selectedDept]),
     renderTree: () => events.push(["tree", context.selectedDept]),
@@ -586,6 +587,7 @@ test("entering Presentation clears and redraws route editing synchronously", () 
   const deferred = [];
   const context = vm.createContext({
     isPresentationMode: false,
+        overviewUI: { render() {}, exitFull() {} },
     arePresentationControlsCollapsed: false,
     clearConnectionRouteEditing: options => events.push(["clear", options]),
     updatePresentationControl: () => events.push(["control"]),
@@ -623,14 +625,16 @@ test("auth downgrade and lock activation share route cleanup semantics", () => {
     document: { body: { classList: { toggle: (...args) => authEvents.push(["class", ...args]) } } },
   });
   vm.runInContext(`${extractFunction("applyAuthSession")}\napplyAuthSession(null);`, authContext);
-  assert.deepEqual(authEvents.slice(0, 3), [
+  assert.deepEqual(authEvents.slice(0, 4), [
     ["class", "role-viewer", true],
+    ["class", "workspace-view", true],
     ["clear", undefined],
     ["auth-controls"],
   ]);
 
   const lockEvents = [];
   const lockContext = vm.createContext({
+    workspaceEditing: true,
     isLayoutLocked: true,
     activeConnectionRouteDrag: { childId: 2 },
     clearConnectionRouteEditing: options => lockEvents.push(["clear", options]),

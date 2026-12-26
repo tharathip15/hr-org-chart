@@ -87,7 +87,7 @@ test("collapsed configured primary stays mapped when lifecycle filtering changes
 
 test("employee focus clears every stored member ID for a collapsed display group", () => {
     const expandPathImplementation = appSource.match(
-        /function expandPathToEmployee\(id\)\s*\{[\s\S]*?\n\}/
+        /function expandPathToEmployee\(id, positionId = null\)\s*\{[\s\S]*?\n\}/
     )?.[0] || "";
 
     assert.match(appSource, /function getCollapsedRealPositionIdsForDisplayId\(/);

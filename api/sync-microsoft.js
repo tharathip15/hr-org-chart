@@ -1,3 +1,4 @@
+import {prepareCompanySession} from '../server/pfig-sso/index.mjs';
 import { supabase } from "./_helpers/supabase.js";
 import { requireEditorWithCsrf } from "./_helpers/session.js";
 import { buildPositionSyncUpdates } from "./_helpers/position_sync.js";
@@ -14,6 +15,7 @@ const clientId = process.env.MICROSOFT_CLIENT_ID;
 const clientSecret = process.env.MICROSOFT_CLIENT_SECRET;
 
 export default async function handler(request, response) {
+  if(request.method!=='GET'&&process.env.PFIG_SSO_ENABLED==='1'&&!await prepareCompanySession(request,response))return;
   if (request.method !== "POST") {
     response.setHeader("Allow", "POST");
     response.status(405).json({ ok: false, error: "Method not allowed" });

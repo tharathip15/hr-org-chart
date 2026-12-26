@@ -1,5 +1,6 @@
 import { supabase } from "./_helpers/supabase.js";
 import { getSession, requireEditorWithCsrf } from "./_helpers/session.js";
+import {prepareCompanySession} from '../server/pfig-sso/index.mjs';
 import { createSnapshotAndLog } from "./_helpers/history_helper.js";
 import {
   isDataImageUrl,
@@ -12,6 +13,7 @@ import { readEmployeeRows } from "./_helpers/employee_reader.js";
 const MAX_BODY_SIZE = 8 * 1024 * 1024;
 
 export default async function handler(request, response) {
+  if(process.env.PFIG_SSO_ENABLED==='1'&&!await prepareCompanySession(request,response))return;
   if (request.method === "GET") {
     await handleGet(request, response);
     return;

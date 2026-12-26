@@ -79,7 +79,7 @@ test("photo avatars keep initials underneath an image that can remove itself on 
   assert.match(html, /background-color:\s*#123456/);
 });
 
-test("fit to screen preserves a readable scale for oversized organization charts", () => {
+test("fit to screen fully contains oversized organization charts", () => {
   const calls = [];
   const context = vm.createContext({
     isPresentationMode: false,
@@ -102,5 +102,8 @@ test("fit to screen preserves a readable scale for oversized organization charts
   context.fitToScreen();
 
   assert.equal(calls.length, 1);
-  assert.equal(calls[0][0], 0.3);
+  const [scale, x, y] = calls[0];
+  assert.equal(scale, 0.0952);
+  assert.ok(Math.abs(x - 24) < 1e-9);
+  assert.ok(Math.abs(y - 162) < 1e-9);
 });

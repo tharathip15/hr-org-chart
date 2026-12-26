@@ -1,6 +1,45 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+test("Positions statistic counts the visible scope rather than active-only global totals", () => {
+    const source = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+    const start = source.indexOf("function renderSidebarStats()");
+    const end = source.indexOf("function renderScopeCounts", start);
+    const elements = new Map();
+    const context = vm.createContext({
+        employees: [], positions: [],
+        getAssignedEmployee: seat => seat.employee || null,
+        ChartVisibility: { personKey: person => person.personId },
+        isActingPosition: seat => Boolean(seat.acting),
+        getPositionTitle: seat => seat.title || "",
+        getPositionDepartment: seat => seat.department || "",
+        buildChartRenderContext: () => ({ realVisiblePositions: Array(53).fill({}) }),
+        document: { getElementById: id => {
+            if (!elements.has(id)) elements.set(id, { setAttribute() {} });
+            return elements.get(id);
+        } }
+    });
+    vm.runInContext(source.slice(start, end), context);
+    context.renderSidebarStats();
+    assert.equal(elements.get("total-positions").innerText, 53);
+    assert.equal(elements.get("total-vacant-positions").innerText, 53);
+    context.buildChartRenderContext = () => ({ realVisiblePositions: [
+        {employee: {id: 1, personId: "a"}},
+        {employee: {id: 2, personId: "a"}, acting: true},
+        {id: 3, title: "Manager"}
+    ] });
+    context.renderSidebarStats();
+    assert.equal(elements.get("total-employees").innerText, 1);
+    assert.equal(elements.get("total-positions").innerText, 3);
+    assert.equal(elements.get("total-acting-positions").innerText, 1);
+    assert.equal(elements.get("total-vacant-positions").innerText, 1);
+    assert.equal(context.getVisibleStaffing().vacantPositions[0].id, 3);
+    context.buildChartRenderContext = () => ({ realVisiblePositions: [] });
+    context.renderSidebarStats();
+    assert.equal(elements.get("total-positions").innerText, 0);
+});
 
 await import("../employee-utils.js");
 const directory = globalThis.EmployeeDirectory;
@@ -100,7 +139,8 @@ test("styles the vacancy statistic as an accessible interactive card", () => {
 });
 
 test("wires sidebar counts and the vacancy report into the app", () => {
-    assert.match(appSource, /EmployeeDirectory\.getStaffingSummary\(employees, positions\)/);
+    assert.match(appSource, /function renderVacancyReport\(\) \{\s*const summary = getVisibleStaffing\(\)/);
+    assert.match(appSource, /return getVisibleStaffing\(\).actingPositions/);
     assert.match(appSource, /total-acting-positions/);
     assert.match(appSource, /employees\.length/);
     assert.match(appSource, /getPositionDepartment\(position\)/);

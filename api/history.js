@@ -1,3 +1,4 @@
+import {prepareCompanySession} from '../server/pfig-sso/index.mjs';
 import { supabase } from "./_helpers/supabase.js";
 import { normalizePhotoRows } from "./_helpers/photo_storage.js";
 import { mapPositionSnapshotToDbRow } from "./_helpers/history_position_mapper.js";
@@ -6,6 +7,7 @@ import { requireEditorWithCsrf } from "./_helpers/session.js";
 const MAX_BODY_SIZE = 1024; // Small body limit for POST requests
 
 export default async function handler(request, response) {
+  if(request.method!=='GET'&&process.env.PFIG_SSO_ENABLED==='1'&&!await prepareCompanySession(request,response))return;
   if (request.method === "GET") {
     await handleGet(response);
     return;

@@ -1,10 +1,52 @@
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 
 const appSource = readFileSync(new URL("../app.js", import.meta.url), "utf8");
 const htmlSource = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const styleSource = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+
+test("frame fill respects persisted opacity, zero, limits and legacy defaults", () => {
+    const context = vm.createContext({ ANNOTATION_DEFAULT_COLOR: "#4f46e5" });
+    for (const name of ["normalizeAnnotationColor", "getAnnotationFillColor"]) {
+        const start = appSource.indexOf(`function ${name}(`);
+        const end = appSource.indexOf("\nfunction ", start + 1);
+        vm.runInContext(appSource.slice(start, end), context);
+    }
+    assert.equal(context.getAnnotationFillColor("#ff0000"), "rgba(255, 0, 0, 0.08)");
+    assert.equal(context.getAnnotationFillColor("#ff0000", 50), "rgba(255, 0, 0, 0.5)");
+    assert.equal(context.getAnnotationFillColor("#ff0000", 0), "rgba(255, 0, 0, 0)");
+    assert.equal(context.getAnnotationFillColor("#ff0000", 150), "rgba(255, 0, 0, 1)");
+    assert.equal(context.getAnnotationFillColor("#ff0000", -10), "rgba(255, 0, 0, 0)");
+    assert.equal(context.getAnnotationFillColor("#ff0000", "bad"), "rgba(255, 0, 0, 0.08)");
+});
+
+test("border opacity persists independently with undo history and clamps values", () => {
+    const annotation = { type: "frame", fillOpacity: 35 };
+    let saves = 0;
+    const history = [];
+    const context = vm.createContext({
+        requireEditorAction: () => true, isLayoutEditingBlocked: () => false,
+        getSelectedAnnotation: () => annotation, renderAnnotations() {},
+        pushAnnotationHistory: () => history.push({ ...annotation }),
+        saveAnnotations: () => saves++
+    });
+    const start = appSource.indexOf("function applySelectedAnnotationStyle(");
+    const end = appSource.indexOf("async function loadAnnotations", start);
+    vm.runInContext(appSource.slice(start, end), context);
+    context.applySelectedAnnotationStyle({ borderOpacity: 25 });
+    assert.equal(annotation.borderOpacity, 25);
+    assert.equal(annotation.fillOpacity, 35);
+    assert.equal(history.length, 1);
+    assert.equal(saves, 1);
+    context.applySelectedAnnotationStyle({ borderOpacity: 0 });
+    assert.equal(annotation.borderOpacity, 0);
+    context.applySelectedAnnotationStyle({ borderOpacity: 150 });
+    assert.equal(annotation.borderOpacity, 100);
+    context.applySelectedAnnotationStyle({ borderOpacity: "invalid" });
+    assert.equal(saves, 3);
+});
 
 test("annotation toolbar exposes color and size controls", () => {
     assert.match(htmlSource, /id="annotation-color-picker"/);
@@ -68,7 +110,7 @@ test("Viewer annotations render read-only without mutation listeners", () => {
         appSource.indexOf("function renderAnnotations()"),
         appSource.indexOf("function startDragAnnotation"),
     );
-    assert.match(renderSource, /const canEditAnnotations = canEditHr\(\)/);
+    assert.match(renderSource, /const canEditAnnotations = workspaceEditing && canEditHr\(\)/);
     assert.match(
         renderSource,
         /titleEl\.contentEditable = String\(canEditAnnotations && !getAnnotationLocked\(annot\)\)/,

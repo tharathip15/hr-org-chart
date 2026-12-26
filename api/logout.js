@@ -4,7 +4,8 @@ import {
   requireSession,
 } from "./_helpers/session.js";
 
-export default function handler(request, response) {
+export default async function handler(request, response) {
+  if(process.env.PFIG_SSO_ENABLED==='1'&&!await prepareCompanySession(request,response))return;
   if (request.method !== "POST") {
     response.setHeader("Allow", "POST");
     response.status(405).json({ ok: false, error: "Method not allowed" });
@@ -18,3 +19,4 @@ export default function handler(request, response) {
   response.setHeader("Set-Cookie", expiredSessionCookie());
   response.status(200).json({ ok: true });
 }
+import {prepareCompanySession} from '../server/pfig-sso/index.mjs';
